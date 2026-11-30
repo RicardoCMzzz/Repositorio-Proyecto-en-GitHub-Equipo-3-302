@@ -1607,26 +1607,51 @@ def abrir_formulario_justificante(alumno=None):
     lbl_evidencia.pack(anchor="w", pady=(2, 0))
 
     def subir_evidencia():
+        print("=== CLIC SUBIR EVIDENCIA ===")
+        print("CARPETA:", CARPETA_EVIDENCIAS)
+        try:
+            ventana_jus.grab_release()
+            ventana_jus.update()
+        except:
+            pass
+        # Sin parent, para que Windows no lo bloquee
         ruta = filedialog.askopenfilename(
             title="Seleccionar evidencia",
-            filetypes=[("Imágenes y PDF", "*.png *.jpg *.jpeg *.pdf"), ("Todos", "*.*")]
-        )
+            filetypes=[("Imágenes", "*.png *.jpg *.jpeg"), ("PDF", "*.pdf"), ("Todos", "*.*")])
+        print("RUTA ELEGIDA:", ruta)
+        try:
+            ventana_jus.grab_set()
+        except:
+            pass
+
         if not ruta:
+            print("No elegiste nada")
             return
-        os.makedirs(CARPETA_EVIDENCIAS, exist_ok=True)
-        nombre_archivo = f"{alumno['nombre'].replace(' ', '_')}_{date.today()}_{os.path.basename(ruta)}"
-        destino = os.path.join(CARPETA_EVIDENCIAS, nombre_archivo)
         try:
             import shutil
+            os.makedirs(CARPETA_EVIDENCIAS, exist_ok=True)
+            nombre_archivo = f"{nombre_alumno.replace(' ', '_')}_{date.today()}_{os.path.basename(ruta)}"
+            destino = os.path.join(CARPETA_EVIDENCIAS, nombre_archivo)
+            contador = 1
+            base, ext = os.path.splitext(destino)
+            while os.path.exists(destino):
+                destino = f"{base}_{contador}{ext}"
+                contador += 1
+            print("COPIANDO A:", destino)
             shutil.copy(ruta, destino)
-            ruta_evidencia_var["ruta"] = destino
-            lbl_evidencia.config(text=f"📎 Evidencia: {nombre_archivo}", fg=COLOR_VERDE)
+            print("COPIADO OK, existe?", os.path.exists(destino))
+            evidencia_var.set(destino)
+            lbl_evidencia.config(text=f"Evidencia adjuntada: {os.path.basename(destino)}", fg="#28A745")
+            ventana_jus.update()
+            # Sin parent para que no se quede atrás
+            messagebox.showinfo("Evidencia", f"✅ Se subió correctamente:\n\n{destino}")
         except Exception as e:
-            messagebox.showerror("Evidencia", f"No se pudo copiar:\n{e}", parent=ventana_form)
-
-    tk.Label(cuerpo, text="Evidencia (receta, foto, PDF) para hacer válido el justificante:",
-             bg=COLOR_PANEL, fg=COLOR_TEXTO, font=(FUENTE_TEXTO, 11, "bold")).pack(anchor="w", pady=(10, 0))
-    crear_boton(cuerpo, "📎  Subir evidencia", subir_evidencia, COLOR_AZUL).pack(anchor="w", pady=(4, 0))
+            print("ERROR AL SUBIR:", e)
+            try:
+                ventana_jus.grab_release()
+            except:
+                pass
+            messagebox.showerror("Error al subir", f"No se pudo copiar:\n{e}\n\nCarpeta: {CARPETA_EVIDENCIAS}")
 
     def guardar():
         motivo = txt_motivo.get("1.0", "end").strip()
