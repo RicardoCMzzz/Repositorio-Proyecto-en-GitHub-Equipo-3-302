@@ -1,0 +1,3570 @@
+'''CREATE DATABASE CRUD;
+USE CRUD;
+
+CREATE TABLE grupos (
+    Id_grupo INT AUTO_INCREMENT PRIMARY KEY,
+    Nombre VARCHAR(20) NOT NULL UNIQUE
+);
+
+CREATE TABLE usuarios (
+    Id_usuario INT AUTO_INCREMENT PRIMARY KEY,
+    Usuario VARCHAR(50) NOT NULL UNIQUE,
+    Contrasena VARCHAR(255) NOT NULL,
+    Rol VARCHAR(20) NOT NULL,
+    Estado VARCHAR(20) NOT NULL
+);
+
+CREATE TABLE directores (
+    Id_director INT AUTO_INCREMENT PRIMARY KEY,
+    Id_usuario INT NOT NULL,
+    Nombre VARCHAR(40),
+    Apellido VARCHAR(40),
+    FOREIGN KEY (id_usuario)
+    REFERENCES usuarios(id_usuario)
+);
+
+-- Tabla de control: identifica al unico Director autorizado
+-- y establece el limite de seis cuentas docentes.
+-- Tabla de control de cuentas: ejecutar este bloque una sola vez al crear CRUD.
+-- La aplicación valida y prepara esta estructura mediante su rutina de migración.
+CREATE TABLE control_sistema (
+    id_control TINYINT NOT NULL PRIMARY KEY,
+    id_director INT NULL UNIQUE,
+    limite_docentes TINYINT NOT NULL DEFAULT 6,
+    CONSTRAINT fk_control_director
+        FOREIGN KEY (id_director) REFERENCES directores(id_director)
+) ENGINE=InnoDB;
+
+INSERT INTO control_sistema (id_control, id_director, limite_docentes)
+VALUES (1, NULL, 6);
+
+CREATE TABLE docentes (
+    Id_docente INT AUTO_INCREMENT PRIMARY KEY,
+    Id_usuario INT NOT NULL,
+    Nombre VARCHAR(40),
+    Apellido VARCHAR(40),
+    Id_grupo INT NULL,
+    FOREIGN KEY (id_usuario)
+    REFERENCES usuarios(id_usuario),
+    FOREIGN KEY (id_grupo)
+    REFERENCES grupos(id_grupo)
+);
+
+CREATE TABLE alumnos (
+    Id_alumno INT AUTO_INCREMENT PRIMARY KEY,
+    Numero_lista INT NOT NULL,
+    Matricula VARCHAR(30) NULL UNIQUE,
+    Nombre VARCHAR(40),
+    Apellido VARCHAR(80),
+    Id_grupo INT NOT NULL,
+    Fecha_ingreso DATE NOT NULL,
+    Estado VARCHAR(20) NOT NULL,
+    UNIQUE KEY uq_alumno_grupo_lista (Id_grupo, Numero_lista),
+    FOREIGN KEY (id_grupo)
+    REFERENCES grupos(id_grupo)
+);
+
+CREATE TABLE asistencias (
+    Id_asistencia INT AUTO_INCREMENT PRIMARY KEY,
+    Id_alumno INT NOT NULL,
+    Fecha DATE NOT NULL,
+    Estado VARCHAR(12) NOT NULL,
+    UNIQUE KEY uq_asistencia_alumno_fecha (id_alumno, fecha),
+    FOREIGN KEY (id_alumno)
+    REFERENCES alumnos(id_alumno)
+);
+
+CREATE TABLE calificaciones (
+    Id_calificacion INT AUTO_INCREMENT PRIMARY KEY,
+    Id_alumno INT NOT NULL,
+    Calificacion DECIMAL(4,2) NOT NULL,
+    Fecha DATE NOT NULL,
+    FOREIGN KEY (id_alumno)
+    REFERENCES alumnos(id_alumno)
+);
+
+CREATE TABLE justificantes (
+    Id_justificante INT AUTO_INCREMENT PRIMARY KEY,
+    Id_alumno INT NOT NULL,
+    Fecha DATE NOT NULL,
+    Motivo VARCHAR(255) NOT NULL,
+    FOREIGN KEY (id_alumno)
+    REFERENCES alumnos(id_alumno)
+);
+
+
+CREATE TABLE reportes (
+    Id_reporte INT AUTO_INCREMENT PRIMARY KEY,
+    Id_alumno INT NOT NULL,
+    Fecha DATE NOT NULL,
+    Nivel VARCHAR(20) NOT NULL,
+    Descripcion VARCHAR(255) NOT NULL,
+    Registrado_por VARCHAR(30) NOT NULL,
+    FOREIGN KEY (id_alumno)
+    REFERENCES alumnos(id_alumno)
+);
+
+CREATE TABLE inscripciones (
+    Id_inscripcion INT AUTO_INCREMENT PRIMARY KEY,
+    Id_alumno INT NOT NULL,
+    Ciclo_escolar VARCHAR(20) NOT NULL,
+    Fecha_inscripcion DATE NOT NULL,
+    FOREIGN KEY (id_alumno)
+    REFERENCES alumnos(id_alumno)
+); '''
+
+
+
+import tkinter as tk
+from tkinter import ttk, messagebox, simpledialog, filedialog
+from datetime import date, timedelta
+import csv
+import hashlib
+import secrets
+import hmac
+import mysql.connector
+from mysql.connector import Error
+import os
+import json
+
+COLOR_FONDO = "#0B1726"
+COLOR_PANEL = "#FFFFFF"
+COLOR_AZUL = "#171C5D"
+COLOR_AZUL_OSCURO = "#10243A"
+COLOR_DORADO = "#B8D8F0"
+COLOR_TEXTO = "#203449"
+COLOR_SUAVE = "#667085"
+COLOR_VERDE = "#2E7D32"
+COLOR_ROJO = "#B71C1C"
+COLOR_AMARILLO = "#DCEAF5"
+
+ARCHIVO_RUTA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ruta_evidencias.json")
+
+def cargar_ruta_evidencias():
+    if os.path.exists(ARCHIVO_RUTA):
+        try:
+            with open(ARCHIVO_RUTA, "r") as f:
+                ruta = json.load(f).get("ruta")
+                if ruta and os.path.exists(ruta):
+                    return ruta
+        except:
+            pass
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "Evidencias_Justificantes")
+
+CARPETA_EVIDENCIAS = cargar_ruta_evidencias()
+os.makedirs(CARPETA_EVIDENCIAS, exist_ok=True)
+
+def cambiar_carpeta_evidencias():
+    global CARPETA_EVIDENCIAS
+    from tkinter import filedialog
+    nueva = filedialog.askdirectory(title="Elige donde guardar los justificantes")
+    if nueva:
+        CARPETA_EVIDENCIAS = nueva
+        os.makedirs(CARPETA_EVIDENCIAS, exist_ok=True)
+        with open(ARCHIVO_RUTA, "w") as f:
+            json.dump({"ruta": nueva}, f)
+        messagebox.showinfo("Carpeta cambiada", f"Ahora se guardarán en:\n{nueva}")
+        recargar_vista_actual()
+
+# ===== CONFIG CARPETA REPORTES =====
+CARPETA_REPORTES = os.path.join(os.getcwd(), "Reportes_Archivados")
+ARCHIVO_CARPETA = os.path.join(os.getcwd(), "carpeta_reportes.txt")
+FILTRO_REPORTES = "Pendiente"
+
+def cargar_carpeta_reportes():
+    global CARPETA_REPORTES
+    try:
+        if os.path.exists(ARCHIVO_CARPETA):
+            with open(ARCHIVO_CARPETA, "r", encoding="utf-8") as f:
+                ruta = f.read().strip()
+                if ruta:
+                    CARPETA_REPORTES = ruta
+    except:
+        pass
+    try:
+        os.makedirs(CARPETA_REPORTES, exist_ok=True)
+    except:
+        pass
+
+def elegir_carpeta_reportes(entry=None):
+    global CARPETA_REPORTES
+    ruta = filedialog.askdirectory(title="Elige la carpeta donde se guardarán los reportes archivados")
+    if ruta:
+        CARPETA_REPORTES = ruta
+        os.makedirs(CARPETA_REPORTES, exist_ok=True)
+        try:
+            with open(ARCHIVO_CARPETA, "w", encoding="utf-8") as f:
+                f.write(ruta)
+        except:
+            pass
+        if entry is not None:
+            try:
+                if entry.winfo_exists():
+                    entry.delete(0, "end")
+                    entry.insert(0, ruta)
+            except:
+                pass
+        messagebox.showinfo("Carpeta lista", f"Los reportes archivados se guardarán en:\n{ruta}")
+
+cargar_carpeta_reportes()
+
+FUENTE_TITULO = "Times New Roman"
+FUENTE_TEXTO = "Arial"
+
+ANCHO_INICIAL = 1050
+ALTO_INICIAL = 760
+
+
+
+# CONFIGURACIÓN DE MYSQL: cambia estos datos si tu instalación es diferente.
+CONFIG_BD = {
+    "host": "localhost",
+    "user": "root",
+    "password": "",       # Escribe aquí tu contraseña de MySQL si tienes una.
+    "database": "CRUD"
+}
+
+grupo_actual = "1A"
+fecha_seleccionada = date.today()
+grupos = {}
+usuario_actual_id = None
+rol_actual = None
+
+
+def preparar_tabla_control():
+    """Aplica una migración segura para el control del único Director autorizado.
+
+    Consulta el catálogo de MySQL antes de crear la tabla; no depende de
+    las instrucciones condicionales del DDL ni inserciones que ignoren errores.
+    Si la tabla ya existe, conserva su contenido y solo completa lo que falte.
+    """
+    cursor = conexion.cursor(dictionary=True, buffered=True)
+    try:
+        cursor.execute(
+            "SELECT TABLE_NAME FROM information_schema.tables "
+            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s LIMIT 1",
+            ("control_sistema",)
+        )
+        tabla_existente = cursor.fetchone()
+
+        if not tabla_existente:
+            try:
+                cursor.execute("""
+                    CREATE TABLE control_sistema (
+                        id_control TINYINT NOT NULL PRIMARY KEY,
+                        id_director INT NULL UNIQUE,
+                        limite_docentes TINYINT NOT NULL DEFAULT 6,
+                        CONSTRAINT fk_control_director
+                            FOREIGN KEY (id_director)
+                            REFERENCES directores(id_director)
+                    ) ENGINE=InnoDB
+                """)
+            except Error as error:
+                # Evita fallar si otra instancia creó la tabla simultáneamente.
+                if getattr(error, "errno", None) != 1050:
+                    raise
+
+        # La fila singleton (id_control=1) se inserta solo cuando no existe.
+        cursor.execute(
+            "SELECT id_control, id_director FROM control_sistema "
+            "WHERE id_control=%s FOR UPDATE",
+            (1,)
+        )
+        control = cursor.fetchone()
+        if control is None:
+            # La clave primaria garantiza una sola fila de control, incluso
+            # si dos instancias inician por primera vez casi al mismo tiempo.
+            cursor.execute("""
+                INSERT INTO control_sistema
+                    (id_control, id_director, limite_docentes)
+                VALUES (1, NULL, 6)
+                ON DUPLICATE KEY UPDATE id_control = id_control
+            """)
+            cursor.execute(
+                "SELECT id_control, id_director FROM control_sistema "
+                "WHERE id_control=%s FOR UPDATE",
+                (1,)
+            )
+            control = cursor.fetchone()
+
+        if control is None:
+            raise Error("No fue posible inicializar el control del Director.")
+        director_controlado = control["id_director"]
+
+        # Migración de instalaciones anteriores: vincula solo el primer
+        # perfil directivo existente cuando todavía no hay uno autorizado.
+        if director_controlado is None:
+            cursor.execute(
+                "SELECT id_director FROM directores ORDER BY id_director LIMIT 1"
+            )
+            director_existente = cursor.fetchone()
+            if director_existente:
+                cursor.execute(
+                    "UPDATE control_sistema SET id_director=%s "
+                    "WHERE id_control=1 AND id_director IS NULL",
+                    (director_existente["id_director"],)
+                )
+
+        conexion.commit()
+        return True
+    except Error:
+        conexion.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+
+def director_ya_registrado():
+    """Devuelve True si el registro único está ocupado o no puede verificarse.
+
+    Ante un error de consulta, la interfaz cierra el registro por seguridad.
+    """
+    filas = ejecutar_sql(
+        "SELECT id_director FROM control_sistema WHERE id_control=1",
+        obtener=True
+    )
+    return not filas or filas[0]["id_director"] is not None
+
+
+def contar_docentes():
+    filas = ejecutar_sql(
+        "SELECT COUNT(*) AS total FROM docentes d "
+        "INNER JOIN usuarios u ON u.id_usuario=d.id_usuario WHERE u.rol='Profesor'",
+        obtener=True
+    )
+    if filas is None:
+        return 6
+    return int(filas[0]["total"])
+
+
+def es_director_autorizado():
+    if usuario_actual_id is None or (rol_actual or "").lower() != "directivo":
+        return False
+    filas = ejecutar_sql(
+        "SELECT d.id_usuario FROM control_sistema c "
+        "INNER JOIN directores d ON d.id_director=c.id_director "
+        "WHERE c.id_control=1",
+        obtener=True
+    )
+    return bool(filas) and filas[0]["id_usuario"] == usuario_actual_id
+
+
+
+
+
+
+
+ventana = tk.Tk()
+ventana.title("SAT NEZA HQX - Sistema de Control Escolar")
+ventana.geometry("1250x850")
+ventana.minsize(850, 620)
+ventana.configure(bg=COLOR_FONDO)
+
+# En Windows abre maximizada; en otros sistemas usa casi toda la pantalla.
+try:
+    ventana.state("zoomed")
+except tk.TclError:
+    ancho = ventana.winfo_screenwidth()
+    alto = ventana.winfo_screenheight()
+    ventana.geometry(f"{int(ancho * 0.92)}x{int(alto * 0.88)}")
+
+
+
+
+def crear_boton(parent, texto, comando, color=COLOR_AZUL):
+    """Crea botones con el mismo estilo para todas las pantallas."""
+    return tk.Button(
+        parent,
+        text=texto,
+        command=comando,
+        bg=color,
+        fg="white",
+        activebackground=COLOR_DORADO,
+        activeforeground="white",
+        font=(FUENTE_TITULO, 12, "bold"),
+        relief="flat",
+        padx=12,
+        pady=7,
+        cursor="hand2"
+    )
+
+
+def crear_titulo(parent, texto, color_fondo=COLOR_FONDO):
+    """Muestra un título centrado."""
+    return tk.Label(
+        parent,
+        text=texto,
+        font=(FUENTE_TITULO, 20, "bold"),
+        bg=color_fondo,
+        fg="white"
+    )
+
+
+def crear_etiqueta(parent, texto, tamano=11, color_fondo=COLOR_FONDO,
+                   color_texto="white", negrita=False):
+    """Crea una etiqueta de texto con el estilo general."""
+    estilo = "bold" if negrita else "normal"
+    return tk.Label(
+        parent,
+        text=texto,
+        font=(FUENTE_TEXTO, tamano, estilo),
+        bg=color_fondo,
+        fg=color_texto
+    )
+
+
+def crear_campo(parent, ancho=30, ocultar=False):
+    """Crea un campo de entrada."""
+    campo = tk.Entry(
+        parent,
+        width=ancho,
+        font=(FUENTE_TEXTO, 12),
+        relief="solid",
+        bd=1
+    )
+    if ocultar:
+        campo.configure(show="*")
+    return campo
+
+
+def mostrar_encabezado(titulo, rol):
+    """Barra superior reutilizada en las pantallas internas."""
+    barra = tk.Frame(ventana, bg=COLOR_AZUL, padx=15, pady=10)
+    barra.pack(fill="x")
+
+    tk.Label(
+        barra,
+        text=titulo,
+        font=(FUENTE_TITULO, 19, "bold"),
+        bg=COLOR_AZUL,
+        fg="white"
+    ).pack(side="left")
+
+    tk.Label(
+        barra,
+        text=rol,
+        font=(FUENTE_TEXTO, 10, "bold"),
+        bg=COLOR_AZUL,
+        fg=COLOR_DORADO
+    ).pack(side="left", padx=15)
+
+    crear_boton(
+        barra,
+        "Cerrar sesión",
+        mostrar_login,
+        COLOR_AZUL_OSCURO
+    ).pack(side="right")
+
+
+def crear_area_contenido():
+    """Crea el contenedor principal para los controles de cada pantalla."""
+    area = tk.Frame(ventana, bg=COLOR_FONDO)
+    area.pack(fill="both", expand=True, padx=12, pady=8)
+    return area
+
+
+
+
+
+
+
+
+
+def crear_hash(clave):
+    """Protege una contraseña nueva sin cambiar la estructura de MySQL."""
+    sal = secrets.token_hex(16)
+    rondas = 200000
+    resultado = hashlib.pbkdf2_hmac("sha256", clave.encode("utf-8"), sal.encode("utf-8"), rondas).hex()
+    return f"pbkdf2${rondas}${sal}${resultado}"
+
+
+def comprobar_clave(clave, guardada):
+    """Acepta cuentas antiguas y las nuevas contraseñas protegidas."""
+    if guardada.startswith("pbkdf2$"):
+        try:
+            _, rondas, sal, esperado = guardada.split("$", 3)
+            calculado = hashlib.pbkdf2_hmac("sha256", clave.encode("utf-8"), sal.encode("utf-8"), int(rondas)).hex()
+            return hmac.compare_digest(calculado, esperado)
+        except (ValueError, TypeError):
+            return False
+    return hmac.compare_digest(clave, guardada)
+
+
+def mostrar_registro():
+    """Permite crear la unica cuenta inicial de Director."""
+    if director_ya_registrado():
+        messagebox.showinfo(
+            "Registro cerrado",
+            "La cuenta del Director ya fue creada. Los usuarios Docentes deben ser registrados por él."
+        )
+        mostrar_login()
+        return
+
+    limpiar_ventana()
+    ventana.configure(bg=COLOR_FONDO)
+
+    contenedor = tk.Frame(ventana, bg=COLOR_FONDO)
+    contenedor.pack(fill="both", expand=True)
+
+    tk.Label(contenedor, text="CONFIGURACIÓN INICIAL", font=(FUENTE_TITULO, 30, "bold"),
+             fg="white", bg=COLOR_FONDO).pack(pady=(25, 12))
+
+    tarjeta = tk.Frame(contenedor, bg=COLOR_PANEL, padx=45, pady=28,
+                       highlightbackground=COLOR_DORADO, highlightthickness=2)
+    tarjeta.pack(padx=20, pady=10)
+
+    tk.Label(tarjeta, text="Crear cuenta del Director", font=(FUENTE_TITULO, 23, "bold"),
+             fg=COLOR_AZUL, bg=COLOR_PANEL).pack(pady=(0, 18))
+    tk.Label(tarjeta, text="Esta será la única cuenta con permisos de Dirección.",
+             font=(FUENTE_TEXTO, 10), fg=COLOR_SUAVE, bg=COLOR_PANEL).pack(pady=(0, 10))
+
+    campos = {}
+    for etiqueta, clave in (("Nombre", "nombre"), ("Apellido", "apellido"),
+                            ("Nombre de usuario", "usuario"), ("Contraseña", "clave"),
+                            ("Confirmar contraseña", "confirmar")):
+        tk.Label(tarjeta, text=etiqueta, font=(FUENTE_TEXTO, 12, "bold"),
+                 fg=COLOR_TEXTO, bg=COLOR_PANEL).pack(anchor="w", pady=(7, 2))
+        campos[clave] = crear_campo(tarjeta, ancho=38,
+                                    ocultar=clave in ("clave", "confirmar"))
+        campos[clave].pack(fill="x", pady=(0, 4), ipady=5)
+
+    def guardar_director():
+        nombre = campos["nombre"].get().strip()
+        apellido = campos["apellido"].get().strip()
+        usuario = campos["usuario"].get().strip()
+        clave = campos["clave"].get()
+        confirmar = campos["confirmar"].get()
+
+        if not all((nombre, apellido, usuario, clave, confirmar)):
+            messagebox.showwarning("Registro", "Completa todos los campos.")
+            return
+        if len(usuario) < 4:
+            messagebox.showwarning("Registro", "El usuario debe tener al menos 4 caracteres.")
+            return
+        if len(clave) < 8:
+            messagebox.showwarning("Registro", "La contraseña debe tener al menos 8 caracteres.")
+            return
+        if clave != confirmar:
+            messagebox.showwarning("Registro", "Las contraseñas no coinciden.")
+            return
+
+        cursor = conexion.cursor()
+        try:
+            # Cierra una transacción de lectura previa antes de iniciar la escritura.
+            if conexion.in_transaction:
+                conexion.commit()
+            conexion.start_transaction()
+            cursor.execute(
+                "SELECT id_director FROM control_sistema WHERE id_control=1 FOR UPDATE"
+            )
+            control = cursor.fetchone()
+            if not control or control[0] is not None:
+                conexion.rollback()
+                messagebox.showwarning("Registro cerrado", "Ya existe una cuenta de Director.")
+                mostrar_login()
+                return
+
+            cursor.execute("SELECT id_usuario FROM usuarios WHERE usuario=%s", (usuario,))
+            if cursor.fetchone():
+                conexion.rollback()
+                messagebox.showwarning("Registro", "Ese nombre de usuario ya está ocupado.")
+                return
+
+            cursor.execute(
+                "INSERT INTO usuarios (usuario, contrasena, rol, estado) VALUES (%s,%s,'Directivo','Activo')",
+                (usuario, crear_hash(clave))
+            )
+            id_usuario = cursor.lastrowid
+            cursor.execute(
+                "INSERT INTO directores (id_usuario, nombre, apellido) VALUES (%s,%s,%s)",
+                (id_usuario, nombre, apellido)
+            )
+            id_director = cursor.lastrowid
+            cursor.execute(
+                "UPDATE control_sistema SET id_director=%s WHERE id_control=1 AND id_director IS NULL",
+                (id_director,)
+            )
+            if cursor.rowcount != 1:
+                raise Error("No se pudo asignar la cuenta única de Director.")
+            conexion.commit()
+            messagebox.showinfo(
+                "Cuenta creada",
+                "La cuenta única del Director se creó correctamente. "
+                "Ahora podrá iniciar sesión y registrar hasta seis Docentes."
+            )
+            mostrar_login()
+        except Error as error:
+            conexion.rollback()
+            messagebox.showerror("Error al crear Director", str(error))
+        finally:
+            cursor.close()
+
+    crear_boton(tarjeta, "Crear cuenta de Director", guardar_director, COLOR_VERDE).pack(
+        fill="x", pady=(20, 7), ipady=5
+    )
+    crear_boton(tarjeta, "Volver al inicio de sesión", mostrar_login, COLOR_AZUL_OSCURO).pack(
+        fill="x", ipady=5
+    )
+    tk.Label(contenedor, text="SAT NEZA HQX  •  CONTROL ESCOLAR",
+             font=(FUENTE_TEXTO, 10, "bold"), fg=COLOR_DORADO,
+             bg=COLOR_FONDO).pack(pady=12)
+
+
+
+
+
+
+
+
+def contar_estado(alumno, estado):
+    """Cuenta cuántas veces aparece un estado de asistencia."""
+    return sum(
+        valor == estado
+        for valor in alumno["asistencia"].values()
+    )
+
+
+def resumen_asistencia(alumno):
+    """Devuelve un texto breve con el resumen de asistencia."""
+    presentes = contar_estado(alumno, "Presente")
+    retardos = contar_estado(alumno, "Retardo")
+    faltas = contar_estado(alumno, "Falta")
+
+    return (
+        f"Presentes: {presentes} | "
+        f"Retardos: {retardos} | "
+        f"Faltas: {faltas}"
+    )
+
+
+def registrar_asistencia(alumno, estado, fecha=None):
+    """Guarda la asistencia de un alumno para una fecha."""
+    if fecha is None:
+        fecha = date.today()
+
+    alumno["asistencia"][str(fecha)] = estado
+
+
+def seleccionar_alumno_dialogo(titulo):
+    """Pide el nombre de un alumno y lo busca en el grupo actual."""
+    if not obtener_alumnos():
+        messagebox.showinfo(
+            titulo,
+            "No hay alumnos registrados en este grupo."
+        )
+        return None
+
+    nombres = "\n".join(
+        alumno["nombre"]
+        for alumno in obtener_alumnos()
+    )
+
+    nombre = simpledialog.askstring(
+        titulo,
+        "Escribe el nombre exacto del alumno:\n\n" + nombres
+    )
+
+    if not nombre:
+        return None
+
+    alumno = buscar_alumno(nombre.strip())
+    if alumno is None:
+        messagebox.showwarning(
+            titulo,
+            "No se encontró ese alumno en el grupo seleccionado."
+        )
+    return alumno
+
+
+
+
+def eliminar_alumno():
+    """Elimina un alumno seleccionado por nombre."""
+    alumno = seleccionar_alumno_dialogo("Eliminar alumno")
+    if alumno is None:
+        return
+
+    confirmar = messagebox.askyesno(
+        "Confirmar eliminación",
+        f"¿Deseas eliminar a {alumno['nombre']}?"
+    )
+
+    if confirmar:
+        ejecutar_sql("UPDATE alumnos SET estado='Baja' WHERE id_alumno=%s", (alumno["id_alumno"],))
+        cargar_datos()
+        actualizar_lista_director()
+
+
+
+def exportar_reporte():
+    """Guarda en un archivo de texto los registros del grupo actual."""
+    ruta = filedialog.asksaveasfilename(
+        title="Guardar reporte escolar",
+        defaultextension=".txt",
+        filetypes=[("Archivo de texto", "*.txt")]
+    )
+
+    if not ruta:
+        return
+
+    with open(ruta, "w", encoding="utf-8") as archivo:
+        archivo.write("SAT NEZA HQX - REPORTE ESCOLAR\n")
+        archivo.write(f"Grupo: {grupo_actual}\n")
+        archivo.write(f"Fecha de generación: {date.today()}\n")
+        archivo.write("=" * 55 + "\n\n")
+
+        for alumno in obtener_alumnos():
+            archivo.write(f"Alumno: {alumno['nombre']}\n")
+            archivo.write(resumen_asistencia(alumno) + "\n")
+            archivo.write(f"Calificaciones: {alumno['calificaciones']}\n")
+            archivo.write("Justificantes:\n")
+
+            for justificante in alumno["justificantes"]:
+                archivo.write(f"  - {justificante}\n")
+
+            archivo.write("Conducta:\n")
+            for reporte in alumno["conducta"]:
+                archivo.write(f"  - {reporte}\n")
+
+            archivo.write("\n" + "-" * 55 + "\n\n")
+
+    messagebox.showinfo(
+        "Reporte exportado",
+        "El reporte se guardó correctamente."
+    )
+
+lista_director = None
+etiqueta_fecha_director = None
+
+def agregar_grupo():
+    """Permite al directivo crear un grupo nuevo."""
+    nombre_grupo = simpledialog.askstring("Agregar grupo", "Nombre del grupo (ej: 1A, 2B):")
+    if not nombre_grupo or not nombre_grupo.strip():
+        return
+
+    nombre_grupo = nombre_grupo.strip().upper()
+
+    if nombre_grupo in grupos:
+        messagebox.showwarning("Agregar grupo", f"El grupo {nombre_grupo} ya existe.")
+        return
+
+    nuevo_id = ejecutar_sql(
+        "INSERT INTO grupos (nombre) VALUES (%s)",
+        (nombre_grupo,)
+    )
+    if nuevo_id:
+        cargar_datos()
+        global grupo_actual
+        grupo_actual = nombre_grupo
+        actualizar_lista_director()
+        # Recarga la pantalla para que el selector ya muestre el grupo nuevo
+        mostrar_director()
+        messagebox.showinfo("Grupo creado", f"Grupo {nombre_grupo} creado correctamente.")
+
+
+
+
+
+
+
+def vista_inicio_profesor():
+    """Contenido de la página de inicio del profesor."""
+    panel = tk.Frame(
+        ventana,
+        bg=COLOR_PANEL,
+        padx=25,
+        pady=25
+    )
+    panel.pack(fill="x", padx=25, pady=15)
+
+    tk.Label(
+        panel,
+        text="Bienvenido al sistema de control escolar",
+        font=(FUENTE_TITULO, 17, "bold"),
+        bg=COLOR_PANEL,
+        fg=COLOR_AZUL
+    ).pack(pady=8)
+
+    tk.Label(
+        panel,
+        text=f"Grupo seleccionado: {grupo_actual}",
+        font=(FUENTE_TEXTO, 12),
+        bg=COLOR_PANEL,
+        fg=COLOR_TEXTO
+    ).pack(pady=4)
+
+    tk.Label(
+        panel,
+        text=f"Alumnos registrados: {len(obtener_alumnos())}",
+        font=(FUENTE_TEXTO, 12, "bold"),
+        bg=COLOR_PANEL,
+        fg=COLOR_TEXTO
+    ).pack(pady=4)
+
+    tk.Label(
+        panel,
+        text="Utiliza el menú superior para registrar asistencias,\n"
+             "justificantes, calificaciones y reportes de conducta.",
+        font=(FUENTE_TEXTO, 11),
+        bg=COLOR_PANEL,
+        fg=COLOR_SUAVE,
+        justify="center"
+    ).pack(pady=8)
+
+def crear_selector_alumno(parent):
+    """Crea un selector con los nombres de los alumnos del grupo actual."""
+    nombres = [
+        alumno["nombre"]
+        for alumno in obtener_alumnos()
+    ]
+
+    variable = tk.StringVar(
+        value=nombres[0] if nombres else ""
+    )
+
+    selector = ttk.Combobox(
+        parent,
+        textvariable=variable,
+        values=nombres,
+        state="readonly",
+        width=30
+    )
+    selector.pack(pady=6)
+
+    return variable, selector
+
+def vista_asistencias_profesor():
+    """Permite registrar asistencia, retardo o falta para la fecha actual."""
+    crear_etiqueta(
+        ventana,
+        "Selecciona al alumno y su estado de asistencia.",
+        tamano=11
+    ).pack(pady=4)
+
+    nombre, selector = crear_selector_alumno(ventana)
+
+    estado = tk.StringVar(value="Presente")
+    opciones = tk.Frame(ventana, bg=COLOR_FONDO)
+    opciones.pack(pady=6)
+
+    for valor in ("Presente", "Retardo", "Falta"):
+        tk.Radiobutton(
+            opciones,
+            text=valor,
+            value=valor,
+            variable=estado,
+            font=(FUENTE_TEXTO, 11),
+            bg=COLOR_FONDO,
+            fg="white",
+            selectcolor=COLOR_AZUL,
+            activebackground=COLOR_FONDO,
+            activeforeground="white"
+        ).pack(side="left", padx=8)
+
+    resultado = crear_etiqueta(
+        ventana,
+        "",
+        tamano=11,
+        color_texto=COLOR_DORADO
+    )
+    resultado.pack(pady=4)
+
+    def guardar_asistencia():
+        alumno = buscar_alumno(nombre.get())
+
+        if alumno is None:
+            messagebox.showwarning(
+                "Asistencia",
+                "Selecciona un alumno registrado."
+            )
+            return
+
+        registrar_asistencia(
+            alumno,
+            estado.get(),
+            date.today()
+        )
+        ejecutar_sql(
+            "INSERT INTO asistencias (id_alumno,fecha,estado) VALUES (%s,%s,%s) ON DUPLICATE KEY UPDATE estado=VALUES(estado)",
+            (alumno["id_alumno"], date.today(), estado.get())
+        )
+
+        resultado.config(
+            text=f"{alumno['nombre']}: {estado.get()} guardado."
+        )
+        actualizar_lista_director_si_existe()
+
+    crear_boton(
+        ventana,
+        "Guardar asistencia de hoy",
+        guardar_asistencia,
+        COLOR_AZUL_OSCURO
+    ).pack(pady=6)
+
+    lista = mostrar_lista(ventana, altura=7)
+    for alumno in obtener_alumnos():
+        estado_hoy = alumno["asistencia"].get(
+            str(date.today()),
+            "Sin registrar"
+        )
+        lista.insert(
+            "end",
+            f"{alumno['nombre']} — {estado_hoy}"
+        )
+
+def actualizar_lista_director_si_existe():
+    """Actualiza la lista del directivo si esa pantalla sigue abierta."""
+    if lista_director is not None and lista_director.winfo_exists():
+        actualizar_lista_director()
+
+
+def vista_justificantes_profesor():
+    """Permite guardar justificantes y ver los ya registrados."""
+    crear_etiqueta(
+        ventana,
+        "Selecciona un alumno y escribe el motivo del justificante.",
+        tamano=11
+    ).pack(pady=4)
+
+    nombre, selector = crear_selector_alumno(ventana)
+
+    entrada_motivo = crear_campo(
+        ventana,
+        ancho=45
+    )
+    entrada_motivo.pack(pady=8)
+    entrada_motivo.insert(0, "Motivo del justificante")
+
+    def guardar_justificante():
+        alumno = buscar_alumno(nombre.get())
+        motivo = entrada_motivo.get().strip()
+
+        if alumno is None:
+            messagebox.showwarning(
+                "Justificante",
+                "Selecciona un alumno."
+            )
+            return
+
+        if not motivo or motivo == "Motivo del justificante":
+            messagebox.showwarning(
+                "Justificante",
+                "Escribe el motivo del justificante."
+            )
+            return
+
+        alumno["justificantes"].append(
+            f"{date.today()} — {motivo}"
+        )
+        ejecutar_sql(
+            "INSERT INTO justificantes (id_alumno,fecha,motivo) VALUES (%s,%s,%s)",
+            (alumno["id_alumno"], date.today(), motivo)
+        )
+
+        messagebox.showinfo(
+            "Justificante",
+            "El justificante se guardó correctamente."
+        )
+        mostrar_profesor("Justificantes")
+
+    crear_boton(
+        ventana,
+        "Guardar justificante",
+        guardar_justificante,
+        COLOR_AZUL_OSCURO
+    ).pack(pady=5)
+
+    lista = mostrar_lista(ventana, altura=7)
+
+    for alumno in obtener_alumnos():
+        for justificante in alumno["justificantes"]:
+            lista.insert(
+                "end",
+                f"{alumno['nombre']} — {justificante}"
+            )
+
+
+def vista_calificaciones_profesor():
+    """Permite agregar calificaciones de 0 a 10 y consultar registros."""
+    crear_etiqueta(
+        ventana,
+        "Selecciona un alumno y escribe una calificación de 0 a 10.",
+        tamano=11
+    ).pack(pady=4)
+
+    nombre, selector = crear_selector_alumno(ventana)
+
+    entrada_nota = crear_campo(
+        ventana,
+        ancho=14
+    )
+    entrada_nota.pack(pady=7)
+
+    def guardar_calificacion():
+        alumno = buscar_alumno(nombre.get())
+
+        if alumno is None:
+            messagebox.showwarning(
+                "Calificaciones",
+                "Selecciona un alumno."
+            )
+            return
+
+        try:
+            nota = float(entrada_nota.get())
+            if nota < 0 or nota > 10:
+                raise ValueError
+        except ValueError:
+            messagebox.showwarning(
+                "Calificaciones",
+                "Escribe una calificación válida entre 0 y 10."
+            )
+            return
+
+        alumno["calificaciones"].append(nota)
+        ejecutar_sql(
+            "INSERT INTO calificaciones (id_alumno,calificacion,fecha) VALUES (%s,%s,%s)",
+            (alumno["id_alumno"], nota, date.today())
+        )
+
+        messagebox.showinfo(
+            "Calificaciones",
+            f"Se guardó la calificación {nota:g} para {alumno['nombre']}."
+        )
+        mostrar_profesor("Calificaciones")
+
+    crear_boton(
+        ventana,
+        "Guardar calificación",
+        guardar_calificacion,
+        COLOR_AZUL_OSCURO
+    ).pack(pady=5)
+
+    lista = mostrar_lista(ventana, altura=7)
+
+    for alumno in obtener_alumnos():
+        if alumno["calificaciones"]:
+            notas = ", ".join(
+                f"{nota:g}"
+                for nota in alumno["calificaciones"]
+            )
+        else:
+            notas = "Sin calificaciones"
+
+        lista.insert(
+            "end",
+            f"{alumno['nombre']}: {notas}"
+        )
+
+def vista_conducta_profesor():
+    """Reportes de conducta en un solo panel, sin ventanas emergentes."""
+    # --- FORMULARIO ARRIBA ---
+    panel = tk.Frame(ventana, bg=COLOR_PANEL, padx=20, pady=15)
+    panel.pack(fill="x", padx=25, pady=10)
+
+    tk.Label(panel, text="Nuevo reporte de conducta", font=(FUENTE_TITULO, 15, "bold"),
+             bg=COLOR_PANEL, fg=COLOR_AZUL).pack(anchor="w", pady=(0, 10))
+
+    # Fila 1: Alumno + Nivel
+    fila1 = tk.Frame(panel, bg=COLOR_PANEL)
+    fila1.pack(fill="x", pady=3)
+
+    tk.Label(fila1, text="Alumno:", font=(FUENTE_TEXTO, 11, "bold"),
+             bg=COLOR_PANEL, fg=COLOR_TEXTO).pack(side="left")
+    var_alumno, _ = crear_selector_alumno(fila1)
+    # Lo movemos para que quede bien en la fila
+    # Si te queda raro, es porque crear_selector_alumno hace pack, lo dejamos así
+
+    tk.Label(fila1, text="Nivel:", font=(FUENTE_TEXTO, 11, "bold"),
+             bg=COLOR_PANEL, fg=COLOR_TEXTO).pack(side="left", padx=(15, 5))
+    var_nivel = tk.StringVar(value="Leve")
+    ttk.Combobox(fila1, textvariable=var_nivel, values=["Leve", "Medio", "Grave"],
+                 state="readonly", width=12).pack(side="left")
+
+    # Fila 2: Descripción
+    tk.Label(panel, text="Descripción:", font=(FUENTE_TEXTO, 11, "bold"),
+             bg=COLOR_PANEL, fg=COLOR_TEXTO).pack(anchor="w", pady=(10, 3))
+    entrada_desc = tk.Entry(panel, font=(FUENTE_TEXTO, 11), width=70)
+    entrada_desc.pack(fill="x", ipady=6)
+
+    def guardar_desde_panel():
+        alumno = buscar_alumno(var_alumno.get())
+        descripcion = entrada_desc.get().strip()
+        if alumno is None:
+            messagebox.showwarning("Reporte", "Selecciona un alumno.")
+            return
+        if not descripcion:
+            messagebox.showwarning("Reporte", "Escribe la descripción.")
+            return
+        nivel = var_nivel.get()
+        alumno["conducta"].append(f"{date.today()} | {nivel} | {descripcion} (registrado por profesor)")
+        ejecutar_sql(
+            "INSERT INTO reportes (id_alumno, fecha, nivel, descripcion, registrado_por) VALUES (%s,%s,%s,%s,'Profesor')",
+            (alumno["id_alumno"], date.today(), nivel, descripcion)
+        )
+        entrada_desc.delete(0, "end")
+        mostrar_profesor("Conducta")  # recarga y ya aparece en la lista de abajo
+
+    crear_boton(panel, "Guardar reporte", guardar_desde_panel, COLOR_VERDE).pack(pady=(12, 0))
+
+    # --- LISTA ABAJO ---
+    crear_etiqueta(ventana, "Reportes del grupo seleccionado:", tamano=11).pack(pady=(5, 0))
+    lista = mostrar_lista(ventana, altura=10)
+    hay = False
+    for alumno in obtener_alumnos():
+        for reporte in alumno["conducta"]:
+            lista.insert("end", f"{alumno['nombre']} — {reporte}")
+            hay = True
+    if not hay:
+        lista.insert("end", "No hay reportes de conducta en este grupo.")
+
+
+# ============================================================================
+# SAT NEZA HQX - ACTUALIZACIÓN DE GRUPOS, LISTAS Y NAVEGACIÓN
+# Esta sección reemplaza las vistas anteriores sin eliminar las tablas existentes.
+# ============================================================================
+
+area_contenido = None
+vista_actual = "Inicio"
+grupo_docente_id = None
+grupo_docente_nombre = None
+tabla_alumnos_actual = None
+
+
+def preparar_esquema_complementario():
+    """Migra alumnos y docentes sin borrar datos ni tablas existentes."""
+    cursor = conexion.cursor(dictionary=True, buffered=True)
+    try:
+        # Asegurar los seis grupos fijos.
+        for nombre_grupo in ("1A", "2A", "3A", "4A", "5A", "6A"):
+            cursor.execute("INSERT IGNORE INTO grupos (nombre) VALUES (%s)", (nombre_grupo,))
+
+        # Agregar número de lista si todavía no existe.
+        cursor.execute(
+            "SELECT COLUMN_NAME FROM information_schema.columns "
+            "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='alumnos' AND COLUMN_NAME='numero_lista'"
+        )
+        if not cursor.fetchone():
+            cursor.execute("ALTER TABLE alumnos ADD COLUMN numero_lista INT NULL AFTER id_alumno")
+
+        # Matrícula deja de ser obligatoria; la columna se conserva para no perder datos viejos.
+        cursor.execute(
+            "SELECT IS_NULLABLE FROM information_schema.columns "
+            "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='alumnos' AND COLUMN_NAME='matricula'"
+        )
+        matricula_col = cursor.fetchone()
+        if matricula_col and matricula_col["IS_NULLABLE"] == "NO":
+            cursor.execute("ALTER TABLE alumnos MODIFY COLUMN matricula VARCHAR(30) NULL")
+
+        cursor.execute(
+            "SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.columns "
+            "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='alumnos' AND COLUMN_NAME='apellido'"
+        )
+        apellido_col = cursor.fetchone()
+        if apellido_col and int(apellido_col["CHARACTER_MAXIMUM_LENGTH"] or 0) < 80:
+            cursor.execute("ALTER TABLE alumnos MODIFY COLUMN apellido VARCHAR(80) NULL")
+
+        # Completar números de lista faltantes y corregir duplicados existentes por grupo.
+        cursor.execute(
+            "SELECT id_alumno, id_grupo, numero_lista FROM alumnos "
+            "ORDER BY id_grupo, id_alumno"
+        )
+        filas = cursor.fetchall()
+        por_grupo = {}
+        for fila in filas:
+            por_grupo.setdefault(fila["id_grupo"], []).append(fila)
+        for id_grupo, alumnos_grupo in por_grupo.items():
+            usados = set()
+            pendientes = []
+            for fila in alumnos_grupo:
+                numero = fila["numero_lista"]
+                if numero is None or int(numero) <= 0 or int(numero) in usados:
+                    pendientes.append(fila["id_alumno"])
+                else:
+                    usados.add(int(numero))
+            siguiente = max(usados, default=0) + 1
+            for id_alumno in pendientes:
+                while siguiente in usados:
+                    siguiente += 1
+                cursor.execute(
+                    "UPDATE alumnos SET numero_lista=%s WHERE id_alumno=%s",
+                    (siguiente, id_alumno)
+                )
+                usados.add(siguiente)
+                siguiente += 1
+
+        # Índice para que el número de lista no se repita dentro del mismo grupo.
+        cursor.execute(
+            "SELECT INDEX_NAME FROM information_schema.statistics "
+            "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='alumnos' "
+            "AND INDEX_NAME='uq_alumno_grupo_lista'"
+        )
+        if not cursor.fetchone():
+            cursor.execute(
+                "ALTER TABLE alumnos ADD UNIQUE INDEX uq_alumno_grupo_lista (id_grupo, numero_lista)"
+            )
+
+        # Un docente por grupo. Si hay asignaciones duplicadas heredadas, la app
+        # sigue validando al crear; no se modifica ni elimina ninguna cuenta previa.
+        cursor.execute(
+            "SELECT id_grupo FROM docentes WHERE id_grupo IS NOT NULL "
+            "GROUP BY id_grupo HAVING COUNT(*) > 1"
+        )
+        grupos_repetidos = cursor.fetchall()
+        cursor.execute(
+            "SELECT INDEX_NAME FROM information_schema.statistics "
+            "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='docentes' "
+            "AND INDEX_NAME='uq_docente_grupo'"
+        )
+        if not cursor.fetchone() and not grupos_repetidos:
+            cursor.execute(
+                "ALTER TABLE docentes ADD UNIQUE INDEX uq_docente_grupo (id_grupo)"
+            )
+
+        # Agrega Estado y Seguimiento a tu tabla reportes (con tu estilo de nombres)
+        cursor.execute("SELECT COLUMN_NAME FROM information_schema.columns WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='reportes' AND COLUMN_NAME='Estado'")
+        if not cursor.fetchone():
+            cursor.execute("ALTER TABLE reportes ADD COLUMN Estado VARCHAR(20) NOT NULL DEFAULT 'Pendiente'")
+        cursor.execute("SELECT COLUMN_NAME FROM information_schema.columns WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='reportes' AND COLUMN_NAME='Seguimiento'")
+        if not cursor.fetchone():
+            cursor.execute("ALTER TABLE reportes ADD COLUMN Seguimiento TEXT NULL")
+
+        # ===== EVIDENCIA JUSTIFICANTE - SOLO ESTA COLUMNA NUEVA =====
+        cursor.execute(
+            "SELECT COLUMN_NAME FROM information_schema.columns "
+            "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='justificantes' AND COLUMN_NAME='Ruta_evidencia'"
+        )
+        if not cursor.fetchone():
+            cursor.execute("ALTER TABLE justificantes ADD COLUMN Ruta_evidencia VARCHAR(255) NULL")
+
+        conexion.commit()
+        return True
+    except Error:
+        conexion.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+def conectar_bd():
+    """Conecta a CRUD y aplica las migraciones que requiere esta versión."""
+    global conexion
+    try:
+        conexion = mysql.connector.connect(**CONFIG_BD)
+        preparar_tabla_control()
+        preparar_esquema_complementario()
+        return True
+    except Error as error:
+        messagebox.showerror(
+            "Conexión o actualización de MySQL",
+            "No se pudo preparar la base CRUD. Revisa que existan las 11 tablas "
+            "anteriores y que MySQL esté iniciado.\n\nDetalle: " + str(error)
+        )
+        return False
+
+
+def crear_alumno(nombre, numero_lista=None, id_grupo=None, apellido=""):
+    return {
+        "nombre": nombre,
+        "apellido": apellido,
+        "numero_lista": numero_lista,
+        "id_grupo": id_grupo,
+        "asistencia": {},
+        "calificaciones": [],
+        "justificantes": [],
+        "conducta": []
+    }
+
+
+def cargar_datos():
+    """Carga todos los grupos y alumnos con sus registros de MySQL."""
+    global grupos, grupo_actual
+    grupos = {}
+    filas_grupos = ejecutar_sql(
+        "SELECT id_grupo, nombre FROM grupos ORDER BY nombre", obtener=True
+    )
+    if filas_grupos is None:
+        return False
+    mapa_grupos = {}
+    for fila in filas_grupos:
+        grupos[fila["nombre"]] = []
+        mapa_grupos[fila["id_grupo"]] = fila["nombre"]
+
+    alumnos = ejecutar_sql(
+        "SELECT id_alumno, numero_lista, nombre, apellido, id_grupo "
+        "FROM alumnos WHERE estado='Activo' "
+        "ORDER BY id_grupo, numero_lista, apellido, nombre",
+        obtener=True
+    )
+    if alumnos is None:
+        return False
+
+    por_id = {}
+    for fila in alumnos:
+        nombre_completo = " ".join(
+            str(parte).strip() for parte in (fila["nombre"], fila["apellido"])
+            if parte and str(parte).strip()
+        )
+        alumno = crear_alumno(
+            nombre_completo,
+            fila["numero_lista"],
+            fila["id_grupo"],
+            fila["apellido"] or ""
+        )
+        alumno["id_alumno"] = fila["id_alumno"]
+        nombre_grupo = mapa_grupos.get(fila["id_grupo"])
+        if nombre_grupo:
+            grupos[nombre_grupo].append(alumno)
+            por_id[fila["id_alumno"]] = alumno
+
+    consultas = (
+        ("asistencia", "SELECT id_alumno, fecha, estado FROM asistencias"),
+        ("calificaciones", "SELECT id_alumno, calificacion, fecha FROM calificaciones"),
+        ("justificantes", "SELECT id_alumno, fecha, motivo FROM justificantes"),
+        ("conducta", "SELECT id_alumno, fecha, nivel, descripcion, registrado_por FROM reportes")
+    )
+    for tipo, consulta in consultas:
+        registros = ejecutar_sql(consulta, obtener=True)
+        if registros is None:
+            return False
+        for registro in registros:
+            alumno = por_id.get(registro["id_alumno"])
+            if not alumno:
+                continue
+            if tipo == "asistencia":
+                alumno["asistencia"][str(registro["fecha"])] = registro["estado"]
+            elif tipo == "calificaciones":
+                alumno["calificaciones"].append(float(registro["calificacion"]))
+            elif tipo == "justificantes":
+                alumno["justificantes"].append(
+                    f"{registro['fecha']} — {registro['motivo']}"
+                )
+            else:
+                alumno["conducta"].append(
+                    f"{registro['fecha']} | {registro['nivel']} | "
+                    f"{registro['descripcion']} (registrado por {registro['registrado_por']})"
+                )
+
+    if rol_actual and str(rol_actual).lower() == "profesor" and grupo_docente_nombre:
+        grupo_actual = grupo_docente_nombre
+    elif grupos and grupo_actual not in grupos:
+        grupo_actual = next(iter(grupos))
+    return True
+
+
+def obtener_alumnos():
+    """Los docentes solo reciben la lista de su grupo asignado."""
+    if str(rol_actual or "").lower() == "profesor":
+        if not grupo_docente_nombre:
+            return []
+        return grupos.get(grupo_docente_nombre, [])
+    return grupos.get(grupo_actual, [])
+
+
+
+
+def limpiar_ventana():
+    global area_contenido, tabla_alumnos_actual
+    for widget in ventana.winfo_children():
+        widget.destroy()
+    area_contenido = None
+    tabla_alumnos_actual = None
+
+
+def obtener_grupos_disponibles():
+    filas = ejecutar_sql(
+        "SELECT g.id_grupo, g.nombre FROM grupos g "
+        "LEFT JOIN docentes d ON d.id_grupo=g.id_grupo "
+        "WHERE d.id_docente IS NULL ORDER BY g.nombre",
+        obtener=True
+    )
+    return filas or []
+
+
+def construir_panel(rol, titulo, opciones):
+    """Construye encabezado, barra lateral persistente y zona de trabajo."""
+    global area_contenido
+    limpiar_ventana()
+    mostrar_encabezado("SAT NEZA HQX", rol.upper())
+
+    cuerpo = tk.Frame(ventana, bg=COLOR_FONDO)
+    cuerpo.pack(fill="both", expand=True)
+
+    lateral = tk.Frame(cuerpo, bg=COLOR_AZUL_OSCURO, width=225)
+    lateral.pack(side="left", fill="y")
+    lateral.pack_propagate(False)
+
+    tk.Label(
+        lateral, text="NAVEGACIÓN", bg=COLOR_AZUL_OSCURO, fg=COLOR_DORADO,
+        font=(FUENTE_TEXTO, 11, "bold")
+    ).pack(fill="x", padx=16, pady=(22, 12), anchor="w")
+
+    for texto, comando in opciones:
+        tk.Button(
+            lateral, text=texto, command=comando,
+            bg=COLOR_AZUL_OSCURO, fg="white", activebackground=COLOR_AZUL,
+            activeforeground="white", font=(FUENTE_TEXTO, 10, "bold"),
+            relief="flat", anchor="w", padx=18, pady=12, cursor="hand2"
+        ).pack(fill="x", padx=8, pady=2)
+
+    tk.Label(
+        lateral, text="SAT NEZA HQX\nControl escolar", bg=COLOR_AZUL_OSCURO,
+        fg="#C5D1E0", font=(FUENTE_TEXTO, 9), justify="left"
+    ).pack(side="bottom", fill="x", padx=18, pady=18)
+
+    area_contenido = tk.Frame(cuerpo, bg=COLOR_FONDO)
+    area_contenido.pack(side="left", fill="both", expand=True, padx=18, pady=16)
+    tk.Label(
+        area_contenido, text=titulo, bg=COLOR_FONDO, fg="white",
+        font=(FUENTE_TITULO, 22, "bold")
+    ).pack(anchor="w", pady=(2, 14))
+    return area_contenido
+
+
+def crear_tabla(parent, columnas, anchos=None, altura=15):
+    estilo = ttk.Style()
+    try:
+        estilo.theme_use("clam")
+    except tk.TclError:
+        pass
+    estilo.configure(
+        "Treeview", rowheight=29, font=(FUENTE_TEXTO, 10),
+        background="white", fieldbackground="white", foreground=COLOR_TEXTO
+    )
+    estilo.configure(
+        "Treeview.Heading", font=(FUENTE_TEXTO, 10, "bold"),
+        background=COLOR_AZUL, foreground="white", relief="flat"
+    )
+    estilo.map("Treeview", background=[("selected", "#B8D8F0")],
+               foreground=[("selected", COLOR_TEXTO)])
+
+    marco = tk.Frame(parent, bg=COLOR_PANEL, bd=1, relief="solid")
+    marco.pack(fill="both", expand=True, pady=8)
+    tabla = ttk.Treeview(marco, columns=columnas, show="headings", height=altura)
+    for i, columna in enumerate(columnas):
+        tabla.heading(columna, text=columna)
+        ancho = anchos[i] if anchos and i < len(anchos) else 130
+        tabla.column(columna, width=ancho, minwidth=70, anchor="w")
+    barra_y = ttk.Scrollbar(marco, orient="vertical", command=tabla.yview)
+    barra_x = ttk.Scrollbar(marco, orient="horizontal", command=tabla.xview)
+    tabla.configure(yscrollcommand=barra_y.set, xscrollcommand=barra_x.set)
+    tabla.grid(row=0, column=0, sticky="nsew")
+    barra_y.grid(row=0, column=1, sticky="ns")
+    barra_x.grid(row=1, column=0, sticky="ew")
+    marco.grid_rowconfigure(0, weight=1)
+    marco.grid_columnconfigure(0, weight=1)
+    tabla.tag_configure("par", background="#EAF1F8")
+    tabla.tag_configure("impar", background="white")
+    tabla.tag_configure("presente", foreground="#176B3A")
+    tabla.tag_configure("retardo", foreground="#9A6700")
+    tabla.tag_configure("falta", foreground="#B42318")
+    return tabla
+
+
+def nombre_docente_por_grupo():
+    filas = ejecutar_sql(
+        "SELECT d.id_grupo, d.nombre, d.apellido, u.usuario "
+        "FROM docentes d INNER JOIN usuarios u ON u.id_usuario=d.id_usuario "
+        "WHERE u.estado='Activo'",
+        obtener=True
+    )
+    resultado = {}
+    for fila in filas or []:
+        completo = " ".join(x for x in (fila["nombre"] or "", fila["apellido"] or "") if x).strip()
+        resultado[fila["id_grupo"]] = {"nombre": completo or fila["usuario"], "usuario": fila["usuario"]}
+    return resultado
+
+
+def id_grupo_actual():
+    if str(rol_actual or "").lower() == "profesor":
+        return grupo_docente_id
+    filas = ejecutar_sql("SELECT id_grupo FROM grupos WHERE nombre=%s", (grupo_actual,), True)
+    return filas[0]["id_grupo"] if filas else None
+
+
+def grupo_de_alumno(id_alumno):
+    filas = ejecutar_sql(
+        "SELECT g.nombre FROM alumnos a INNER JOIN grupos g ON g.id_grupo=a.id_grupo "
+        "WHERE a.id_alumno=%s", (id_alumno,), True
+    )
+    return filas[0]["nombre"] if filas else ""
+
+
+def seleccionar_alumno_tabla():
+    if tabla_alumnos_actual is None:
+        return None
+    seleccion = tabla_alumnos_actual.selection()
+    if not seleccion:
+        messagebox.showwarning("Seleccionar alumno", "Selecciona primero un alumno de la tabla.")
+        return None
+    try:
+        id_alumno = int(seleccion[0])
+    except (ValueError, TypeError):
+        return None
+    for alumno in obtener_alumnos():
+        if alumno.get("id_alumno") == id_alumno:
+            return alumno
+    # Si la vista es del Director, el grupo seleccionado se consulta directamente.
+    filas = ejecutar_sql(
+        "SELECT id_alumno, numero_lista, nombre, apellido, id_grupo "
+        "FROM alumnos WHERE id_alumno=%s", (id_alumno,), True
+    )
+    if filas:
+        fila = filas[0]
+        return {
+            "id_alumno": fila["id_alumno"],
+            "numero_lista": fila["numero_lista"],
+            "nombre": (fila["nombre"] + " " + fila["apellido"]).strip(),
+            "id_grupo": fila["id_grupo"]
+        }
+    return None
+
+
+def recargar_vista_actual():
+    cargar_datos()
+    if usuario_actual_id is None:
+        return
+    if str(rol_actual or "").lower() == "directivo":
+        mostrar_director(vista_actual)
+    else:
+        mostrar_profesor(vista_actual)
+
+
+def guardar_asistencia_seleccionada(estado):
+    alumno = seleccionar_alumno_tabla()
+    if not alumno:
+        return
+    resultado = ejecutar_sql(
+        "INSERT INTO asistencias (id_alumno, fecha, estado) VALUES (%s,%s,%s) "
+        "ON DUPLICATE KEY UPDATE estado=VALUES(estado)",
+        (alumno["id_alumno"], date.today(), estado)
+    )
+    if resultado is not None:
+        recargar_vista_actual()
+        messagebox.showinfo("Asistencia guardada", f"{alumno['nombre']}: {estado.lower()} registrado para {date.today()}.")
+
+def abrir_formulario_justificante(alumno=None):
+    if alumno is None:
+        alumno = seleccionar_alumno_tabla()
+    if not alumno:
+        return
+
+    # ===== VENTANA BONITA, MISMA TABLA =====
+    ventana_form = tk.Toplevel(ventana)
+    ventana_form.title("Justificante")
+    ventana_form.geometry("520x380")
+    ventana_form.configure(bg=COLOR_PANEL)
+    ventana_form.transient(ventana)
+    ventana_form.grab_set()
+
+    # Encabezado azul como tu sistema
+    header = tk.Frame(ventana_form, bg=COLOR_AZUL_OSCURO, padx=20, pady=14)
+    header.pack(fill="x")
+    tk.Label(header, text="SAT NEZA HQX  •  JUSTIFICANTE", bg=COLOR_AZUL_OSCURO, fg=COLOR_DORADO,
+             font=(FUENTE_TEXTO, 9, "bold")).pack(anchor="w")
+    tk.Label(header, text="Justificante de inasistencia", bg=COLOR_AZUL_OSCURO, fg="white",
+             font=(FUENTE_TITULO, 17, "bold")).pack(anchor="w", pady=(2, 0))
+
+    cuerpo = tk.Frame(ventana_form, bg=COLOR_PANEL, padx=25, pady=15)
+    cuerpo.pack(fill="both", expand=True)
+
+    tk.Label(cuerpo, text=f"Alumno: {alumno['nombre']}", bg=COLOR_PANEL, fg=COLOR_AZUL,
+             font=(FUENTE_TEXTO, 12, "bold")).pack(anchor="w")
+    tk.Label(cuerpo, text=f"Grupo: {grupo_docente_nombre or grupo_actual}  •  No. lista: {alumno.get('numero_lista') or '—'}",
+             bg=COLOR_PANEL, fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 10)).pack(anchor="w", pady=(2, 12))
+
+    # Fecha - solo usa la columna Fecha de tu tabla
+    tk.Label(cuerpo, text="Fecha de la inasistencia:", bg=COLOR_PANEL, fg=COLOR_TEXTO,
+             font=(FUENTE_TEXTO, 11, "bold")).pack(anchor="w")
+    fila_fecha = tk.Frame(cuerpo, bg=COLOR_PANEL)
+    fila_fecha.pack(fill="x", pady=(4, 10))
+    hoy = date.today()
+    c_dia = ttk.Combobox(fila_fecha, values=[str(i) for i in range(1, 32)], width=5, state="readonly")
+    c_dia.pack(side="left")
+    c_dia.set(str(hoy.day))
+    tk.Label(fila_fecha, text=" / ", bg=COLOR_PANEL, font=(FUENTE_TEXTO, 12, "bold")).pack(side="left")
+    meses = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"]
+    c_mes = ttk.Combobox(fila_fecha, values=meses, width=13, state="readonly")
+    c_mes.pack(side="left")
+    c_mes.set(meses[hoy.month-1])
+    tk.Label(fila_fecha, text=" / ", bg=COLOR_PANEL, font=(FUENTE_TEXTO, 12, "bold")).pack(side="left")
+    c_anio = ttk.Combobox(fila_fecha, values=[str(i) for i in range(2024, 2031)], width=7, state="readonly")
+    c_anio.pack(side="left")
+    c_anio.set(str(hoy.year))
+
+    # Motivo - solo usa la columna Motivo de tu tabla
+    tk.Label(cuerpo, text="Motivo de la inasistencia:", bg=COLOR_PANEL, fg=COLOR_TEXTO,
+             font=(FUENTE_TEXTO, 11, "bold")).pack(anchor="w")
+    txt_motivo = tk.Text(cuerpo, height=4, font=(FUENTE_TEXTO, 11), bg="white", relief="solid", bd=1)
+    txt_motivo.pack(fill="x", pady=(4, 5))
+    txt_motivo.focus_set()
+
+    # ===== BOTÓN SUBIR EVIDENCIA - AQUÍ VA =====
+    ruta_evidencia_var = {"ruta": ""}
+    lbl_evidencia = tk.Label(cuerpo, text="Sin evidencia adjunta.", bg=COLOR_PANEL, fg=COLOR_SUAVE,
+                             font=(FUENTE_TEXTO, 9, "italic"))
+    lbl_evidencia.pack(anchor="w", pady=(2, 0))
+
+    def subir_evidencia():
+        ruta = filedialog.askopenfilename(
+            title="Seleccionar evidencia",
+            filetypes=[("Imágenes y PDF", "*.png *.jpg *.jpeg *.pdf"), ("Todos", "*.*")]
+        )
+        if not ruta:
+            return
+        os.makedirs(CARPETA_EVIDENCIAS, exist_ok=True)
+        nombre_archivo = f"{alumno['nombre'].replace(' ', '_')}_{date.today()}_{os.path.basename(ruta)}"
+        destino = os.path.join(CARPETA_EVIDENCIAS, nombre_archivo)
+        try:
+            import shutil
+            shutil.copy(ruta, destino)
+            ruta_evidencia_var["ruta"] = destino
+            lbl_evidencia.config(text=f"📎 Evidencia: {nombre_archivo}", fg=COLOR_VERDE)
+        except Exception as e:
+            messagebox.showerror("Evidencia", f"No se pudo copiar:\n{e}", parent=ventana_form)
+
+    tk.Label(cuerpo, text="Evidencia (receta, foto, PDF) para hacer válido el justificante:",
+             bg=COLOR_PANEL, fg=COLOR_TEXTO, font=(FUENTE_TEXTO, 11, "bold")).pack(anchor="w", pady=(10, 0))
+    crear_boton(cuerpo, "📎  Subir evidencia", subir_evidencia, COLOR_AZUL).pack(anchor="w", pady=(4, 0))
+
+    def guardar():
+        motivo = txt_motivo.get("1.0", "end").strip()
+        if not motivo:
+            messagebox.showwarning("Justificante", "Escribe el motivo.", parent=ventana_form)
+            return
+        try:
+            mes_num = meses.index(c_mes.get()) + 1
+            fecha = date(int(c_anio.get()), mes_num, int(c_dia.get()))
+        except Exception:
+            messagebox.showwarning("Fecha", "Revisa la fecha.", parent=ventana_form)
+            return
+        # MISMO INSERT DE TU TABLA ORIGINAL
+        guardado = ejecutar_sql(
+            "INSERT INTO justificantes (id_alumno, fecha, motivo, Ruta_evidencia) VALUES (%s,%s,%s,%s)",
+            (alumno["id_alumno"], fecha, motivo, ruta_evidencia_var["ruta"] or None)
+        )
+        if guardado is not None:
+            ventana_form.destroy()
+            recargar_vista_actual()
+            messagebox.showinfo("Justificante", f"Justificante guardado para {alumno['nombre']}.\nFecha: {fecha}\nMotivo: {motivo}")
+
+    fila_btn = tk.Frame(cuerpo, bg=COLOR_PANEL)
+    fila_btn.pack(fill="x", pady=(10, 0))
+    crear_boton(fila_btn, "✅  Guardar justificante", guardar, COLOR_VERDE).pack(side="left", padx=(0, 8))
+    crear_boton(fila_btn, "Cancelar", ventana_form.destroy, COLOR_AZUL_OSCURO).pack(side="left")
+    if not motivo or not motivo.strip():
+        return
+    guardado = ejecutar_sql(
+        "INSERT INTO justificantes (id_alumno, fecha, motivo) VALUES (%s,%s,%s)",
+        (alumno["id_alumno"], date.today(), motivo.strip())
+    )
+    if guardado is not None:
+        recargar_vista_actual()
+        messagebox.showinfo("Justificante", "El justificante se guardó correctamente.")
+
+
+def abrir_formulario_incidencia(alumno=None):
+    if alumno is None:
+        alumno = seleccionar_alumno_tabla()
+    if not alumno:
+        return
+    ventana_form = tk.Toplevel(ventana)
+    ventana_form.title("Registrar incidencia")
+    ventana_form.geometry("500x350")
+    ventana_form.configure(bg=COLOR_PANEL)
+    ventana_form.transient(ventana)
+    ventana_form.grab_set()
+
+    tk.Label(ventana_form, text="Nueva incidencia", font=(FUENTE_TITULO, 19, "bold"),
+             bg=COLOR_PANEL, fg=COLOR_AZUL).pack(pady=(18, 5))
+    tk.Label(ventana_form, text=f"Alumno: {alumno['nombre']}", bg=COLOR_PANEL,
+             fg=COLOR_TEXTO, font=(FUENTE_TEXTO, 11, "bold")).pack(pady=5)
+    fila = tk.Frame(ventana_form, bg=COLOR_PANEL)
+    fila.pack(fill="x", padx=25, pady=8)
+    tk.Label(fila, text="Nivel:", bg=COLOR_PANEL, fg=COLOR_TEXTO).pack(side="left")
+    nivel = tk.StringVar(value="Leve")
+    ttk.Combobox(fila, textvariable=nivel, values=("Leve", "Medio", "Grave"),
+                 state="readonly", width=15).pack(side="left", padx=10)
+    tk.Label(ventana_form, text="Descripción:", bg=COLOR_PANEL, fg=COLOR_TEXTO).pack(anchor="w", padx=25)
+    descripcion = tk.Text(ventana_form, height=5, width=52, font=(FUENTE_TEXTO, 10))
+    descripcion.pack(padx=25, pady=5, fill="x")
+
+    def guardar():
+        texto = descripcion.get("1.0", "end").strip()
+        if not texto:
+            messagebox.showwarning("Incidencia", "Escribe la descripción de la incidencia.", parent=ventana_form)
+            return
+        quien = "Directivo" if str(rol_actual).lower() == "directivo" else "Profesor"
+        ok = ejecutar_sql(
+            "INSERT INTO reportes (id_alumno, fecha, nivel, descripcion, registrado_por) "
+            "VALUES (%s,%s,%s,%s,%s)",
+            (alumno["id_alumno"], date.today(), nivel.get(), texto, quien)
+        )
+        if ok is not None:
+            ventana_form.destroy()
+            recargar_vista_actual()
+            messagebox.showinfo("Incidencia", "La incidencia se registró correctamente.")
+
+    fila_botones = tk.Frame(ventana_form, bg=COLOR_PANEL)
+    fila_botones.pack(pady=12)
+    crear_boton(fila_botones, "Guardar", guardar, COLOR_VERDE).pack(side="left", padx=5)
+    crear_boton(fila_botones, "Cancelar", ventana_form.destroy, COLOR_AZUL_OSCURO).pack(side="left", padx=5)
+
+
+def agregar_alumno():
+    """Registra alumnos con nombre y dos apellidos; la lista se asigna automáticamente."""
+    id_grupo = id_grupo_actual()
+    if id_grupo is None:
+        messagebox.showerror("Grupo", "No se encontró el grupo para registrar al alumno.")
+        return
+    if str(rol_actual or "").lower() == "profesor" and id_grupo != grupo_docente_id:
+        messagebox.showerror("Acceso restringido", "Solo puedes registrar alumnos en tu grupo asignado.")
+        return
+    nombre_grupo = grupo_actual if str(rol_actual or "").lower() == "directivo" else grupo_docente_nombre
+
+    formulario = tk.Toplevel(ventana)
+    formulario.title("Agregar alumno")
+    formulario.geometry("510x470")
+    formulario.configure(bg=COLOR_PANEL)
+    formulario.transient(ventana)
+    formulario.grab_set()
+
+    tk.Label(formulario, text="Registro de alumno", font=(FUENTE_TITULO, 21, "bold"),
+             bg=COLOR_PANEL, fg=COLOR_AZUL).pack(pady=(18, 5))
+    tk.Label(formulario, text=f"Grupo: {nombre_grupo}  |  Número de lista automático",
+             bg=COLOR_PANEL, fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 10, "bold")).pack(pady=(0, 10))
+
+    campos = {}
+    for etiqueta, llave in (("Nombre(s)", "nombre"), ("Primer apellido", "apellido1"), ("Segundo apellido", "apellido2")):
+        tk.Label(formulario, text=etiqueta, bg=COLOR_PANEL, fg=COLOR_TEXTO,
+                 font=(FUENTE_TEXTO, 11, "bold")).pack(anchor="w", padx=38, pady=(7, 2))
+        campo = tk.Entry(formulario, font=(FUENTE_TEXTO, 12), relief="solid", bd=1)
+        campo.pack(fill="x", padx=38, ipady=5)
+        campos[llave] = campo
+
+    error = tk.Label(formulario, text="", bg=COLOR_PANEL, fg=COLOR_ROJO,
+                     font=(FUENTE_TEXTO, 10, "bold"))
+    error.pack(pady=8)
+
+    def guardar():
+        nombre = campos["nombre"].get().strip()
+        apellido1 = campos["apellido1"].get().strip()
+        apellido2 = campos["apellido2"].get().strip()
+        if not nombre or not apellido1 or not apellido2:
+            error.config(text="Debes capturar nombre y los dos apellidos.")
+            messagebox.showwarning("Datos incompletos", "No se guardó el alumno. Se requieren los dos apellidos.", parent=formulario)
+            return
+        if len(apellido1.split()) < 1 or len(apellido2.split()) < 1:
+            error.config(text="Escribe el primer y segundo apellido.")
+            return
+        apellido_completo = f"{apellido1} {apellido2}"
+        duplicado = ejecutar_sql(
+            "SELECT id_alumno FROM alumnos WHERE id_grupo=%s AND LOWER(nombre)=%s "
+            "AND LOWER(apellido)=%s AND estado='Activo'",
+            (id_grupo, nombre.lower(), apellido_completo.lower()), True
+        )
+        if duplicado:
+            error.config(text="Ese alumno ya está registrado en este grupo.")
+            return
+        numero = ejecutar_sql(
+            "SELECT COALESCE(MAX(numero_lista),0)+1 AS siguiente FROM alumnos WHERE id_grupo=%s",
+            (id_grupo,), True
+        )
+        siguiente = int(numero[0]["siguiente"]) if numero else 1
+        try:
+            nuevo_id = ejecutar_sql(
+                "INSERT INTO alumnos (matricula, numero_lista, nombre, apellido, id_grupo, fecha_ingreso, estado) "
+                "VALUES (NULL,%s,%s,%s,%s,%s,'Activo')",
+                (siguiente, nombre, apellido_completo, id_grupo, date.today())
+            )
+        except Exception as exc:
+            messagebox.showerror("Registro", str(exc), parent=formulario)
+            return
+        if nuevo_id:
+            ejecutar_sql(
+                "INSERT INTO inscripciones (id_alumno, ciclo_escolar, fecha_inscripcion) VALUES (%s,%s,%s)",
+                (nuevo_id, f"{date.today().year}-{date.today().year + 1}", date.today())
+            )
+            formulario.destroy()
+            recargar_vista_actual()
+            messagebox.showinfo("Alumno registrado", f"{nombre} {apellido_completo} quedó registrado con el número {siguiente}.")
+
+    botones = tk.Frame(formulario, bg=COLOR_PANEL)
+    botones.pack(pady=8)
+    crear_boton(botones, "Guardar alumno", guardar, COLOR_VERDE).pack(side="left", padx=5)
+    crear_boton(botones, "Cancelar", formulario.destroy, COLOR_AZUL_OSCURO).pack(side="left", padx=5)
+
+
+
+
+def importar_alumnos_csv():
+    """Importa CSV con columnas: nombre, apellido_paterno, apellido_materno, grupo."""
+    ruta = filedialog.askopenfilename(
+        title="Seleccionar lista de alumnos CSV",
+        filetypes=[("Archivos CSV", "*.csv")]
+    )
+    if not ruta:
+        return
+    agregados = 0
+    omitidos = 0
+    try:
+        with open(ruta, "r", encoding="utf-8-sig", newline="") as archivo:
+            lector = csv.DictReader(archivo)
+            columnas = {c.strip().lower() for c in (lector.fieldnames or [])}
+            necesarias = {"nombre", "apellido_paterno", "apellido_materno", "grupo"}
+            if not necesarias.issubset(columnas):
+                messagebox.showwarning(
+                    "Formato CSV incorrecto",
+                    "El archivo debe incluir: nombre, apellido_paterno, apellido_materno, grupo."
+                )
+                return
+            for fila in lector:
+                nombre = (fila.get("nombre") or "").strip()
+                ap1 = (fila.get("apellido_paterno") or "").strip()
+                ap2 = (fila.get("apellido_materno") or "").strip()
+                grupo = (fila.get("grupo") or "").strip().upper()
+                if not nombre or not ap1 or not ap2 or grupo not in grupos:
+                    omitidos += 1
+                    continue
+                if str(rol_actual or "").lower() == "profesor" and grupo != grupo_docente_nombre:
+                    omitidos += 1
+                    continue
+                id_grupo_rows = ejecutar_sql("SELECT id_grupo FROM grupos WHERE nombre=%s", (grupo,), True)
+                if not id_grupo_rows:
+                    omitidos += 1
+                    continue
+                id_grupo = id_grupo_rows[0]["id_grupo"]
+                siguiente = ejecutar_sql(
+                    "SELECT COALESCE(MAX(numero_lista),0)+1 AS siguiente FROM alumnos WHERE id_grupo=%s",
+                    (id_grupo,), True
+                )
+                numero = int(siguiente[0]["siguiente"]) if siguiente else 1
+                apellido = f"{ap1} {ap2}"
+                nuevo_id = ejecutar_sql(
+                    "INSERT INTO alumnos (matricula, numero_lista, nombre, apellido, id_grupo, fecha_ingreso, estado) "
+                    "VALUES (NULL,%s,%s,%s,%s,%s,'Activo')",
+                    (numero, nombre, apellido, id_grupo, date.today())
+                )
+                if nuevo_id:
+                    ejecutar_sql(
+                        "INSERT INTO inscripciones (id_alumno, ciclo_escolar, fecha_inscripcion) VALUES (%s,%s,%s)",
+                        (nuevo_id, f"{date.today().year}-{date.today().year + 1}", date.today())
+                    )
+                    agregados += 1
+                else:
+                    omitidos += 1
+        cargar_datos()
+        if str(rol_actual or "").lower() == "directivo":
+            mostrar_director(vista_actual)
+        else:
+            mostrar_profesor(vista_actual)
+        messagebox.showinfo("Importación terminada", f"Alumnos agregados: {agregados}\nFilas omitidas: {omitidos}")
+    except (OSError, csv.Error, UnicodeError) as error:
+        messagebox.showerror("Error al importar", str(error))
+
+
+def crear_cuenta_docente():
+    """Vista para que solo el Director cree cuentas vinculadas a 1A-6A."""
+    global vista_actual
+    vista_actual = "Crear docente"
+    if not es_director_autorizado():
+        messagebox.showerror("Acceso restringido", "Solo el Director autorizado puede crear cuentas docentes.")
+        mostrar_login()
+        return
+    if contar_docentes() >= 6:
+        messagebox.showwarning("Límite alcanzado", "Ya existen seis cuentas docentes.")
+        return
+
+    opciones = (
+        ("Inicio / Asistencia", lambda: mostrar_director("Inicio")),
+        ("Alumnos", lambda: mostrar_director("Alumnos")),
+        ("Grupos y docentes", lambda: mostrar_director("Docentes")),
+        ("Reportes e incidencias", lambda: mostrar_director("Reportes")),
+        ("Justificantes", lambda: mostrar_director("Justificantes")),
+        ("Exportar e importar reportes", exportar_reporte),
+        ("Cambiar contraseña", mostrar_cambiar_clave_director)
+    )
+    parent = construir_panel("DIRECTIVO", "Crear y asignar docente", opciones)
+    disponibles = obtener_grupos_disponibles()
+    if not disponibles:
+        tk.Label(parent, text="No hay grupos disponibles. Cada grupo solo puede tener un docente asignado.",
+                 bg=COLOR_FONDO, fg=COLOR_ROJO, font=(FUENTE_TEXTO, 11, "bold")).pack(anchor="w", pady=12)
+        return
+
+    tarjeta = tk.Frame(parent, bg=COLOR_PANEL, padx=25, pady=20)
+    tarjeta.pack(fill="x", pady=8)
+    tk.Label(tarjeta, text="Nueva cuenta docente", bg=COLOR_PANEL, fg=COLOR_AZUL,
+             font=(FUENTE_TITULO, 17, "bold")).pack(anchor="w", pady=(0, 8))
+    campos = {}
+    for etiqueta, llave in (("Nombre(s)", "nombre"), ("Apellidos", "apellido"), ("Nombre de usuario", "usuario"),
+                            ("Contraseña inicial", "clave"), ("Confirmar contraseña", "confirmar")):
+        tk.Label(tarjeta, text=etiqueta, bg=COLOR_PANEL, fg=COLOR_TEXTO,
+                 font=(FUENTE_TEXTO, 10, "bold")).pack(anchor="w", pady=(3, 1))
+        entry = tk.Entry(tarjeta, font=(FUENTE_TEXTO, 11), show="*" if llave in ("clave", "confirmar") else "")
+        entry.pack(fill="x", ipady=3)
+        campos[llave] = entry
+
+    tk.Label(tarjeta, text="Grupo / año escolar (1A a 6A)", bg=COLOR_PANEL, fg=COLOR_TEXTO,
+             font=(FUENTE_TEXTO, 10, "bold")).pack(anchor="w", pady=(8, 2))
+    grupo_var = tk.StringVar(value=disponibles[0]["nombre"])
+    selector_grupo = ttk.Combobox(
+        tarjeta, textvariable=grupo_var,
+        values=[fila["nombre"] for fila in disponibles], state="readonly"
+    )
+    selector_grupo.pack(fill="x", ipady=2)
+    aviso = tk.Label(tarjeta, text="", bg=COLOR_PANEL, fg=COLOR_ROJO,
+                     font=(FUENTE_TEXTO, 10, "bold"))
+    aviso.pack(anchor="w", pady=(5, 2))
+
+    def validar_confirmacion(_evento=None):
+        clave = campos["clave"].get()
+        confirmar = campos["confirmar"].get()
+        if confirmar and clave != confirmar:
+            aviso.config(text="Las contraseñas no coinciden.", fg=COLOR_ROJO)
+        elif confirmar and clave == confirmar:
+            aviso.config(text="Las contraseñas coinciden.", fg=COLOR_VERDE)
+        else:
+            aviso.config(text="")
+    campos["clave"].bind("<KeyRelease>", validar_confirmacion)
+    campos["confirmar"].bind("<KeyRelease>", validar_confirmacion)
+
+    def guardar():
+        if not es_director_autorizado():
+            messagebox.showerror("Acceso restringido", "La sesión no corresponde al Director autorizado.")
+            return
+        nombre = campos["nombre"].get().strip()
+        apellido = campos["apellido"].get().strip()
+        usuario = campos["usuario"].get().strip()
+        clave = campos["clave"].get()
+        confirmar = campos["confirmar"].get()
+        grupo_seleccionado = grupo_var.get()
+        if not all((nombre, apellido, usuario, clave, confirmar, grupo_seleccionado)):
+            aviso.config(text="Completa todos los campos.", fg=COLOR_ROJO)
+            messagebox.showwarning("Datos incompletos", "Completa todos los campos.")
+            return
+        if len(usuario) < 4:
+            aviso.config(text="El usuario debe tener al menos 4 caracteres.", fg=COLOR_ROJO)
+            return
+        if len(clave) < 8:
+            aviso.config(text="La contraseña debe tener al menos 8 caracteres.", fg=COLOR_ROJO)
+            return
+        if clave != confirmar:
+            aviso.config(text="Las contraseñas no coinciden.", fg=COLOR_ROJO)
+            messagebox.showwarning("Contraseña incorrecta", "La contraseña y su confirmación no coinciden.")
+            return
+
+        cursor = conexion.cursor()
+        try:
+            # Cierra una transacción de lectura previa antes de iniciar la escritura.
+            if conexion.in_transaction:
+                conexion.commit()
+            conexion.start_transaction()
+            cursor.execute(
+                "SELECT id_director, limite_docentes FROM control_sistema WHERE id_control=1 FOR UPDATE"
+            )
+            control = cursor.fetchone()
+            cursor.execute("SELECT id_director FROM directores WHERE id_usuario=%s", (usuario_actual_id,))
+            director = cursor.fetchone()
+            if not control or not director or control[0] != director[0]:
+                conexion.rollback()
+                messagebox.showerror("Acceso restringido", "No se pudo validar al Director.")
+                return
+            cursor.execute("SELECT COUNT(*) FROM docentes")
+            cantidad = int(cursor.fetchone()[0])
+            if cantidad >= int(control[1] or 6):
+                conexion.rollback()
+                messagebox.showwarning("Límite alcanzado", "Ya se registraron las seis cuentas docentes.")
+                return
+            cursor.execute("SELECT id_grupo FROM grupos WHERE nombre=%s", (grupo_seleccionado,))
+            fila_grupo = cursor.fetchone()
+            if not fila_grupo:
+                conexion.rollback()
+                messagebox.showerror("Grupo", "El grupo seleccionado no existe.")
+                return
+            id_grupo = fila_grupo[0]
+            cursor.execute("SELECT id_docente FROM docentes WHERE id_grupo=%s FOR UPDATE", (id_grupo,))
+            if cursor.fetchone():
+                conexion.rollback()
+                messagebox.showwarning("Grupo ocupado", "Ese grupo ya tiene un docente asignado.")
+                mostrar_director("Docentes")
+                return
+            cursor.execute("SELECT id_usuario FROM usuarios WHERE usuario=%s", (usuario,))
+            if cursor.fetchone():
+                conexion.rollback()
+                aviso.config(text="Ese nombre de usuario ya está ocupado.", fg=COLOR_ROJO)
+                return
+            cursor.execute(
+                "INSERT INTO usuarios (usuario, contrasena, rol, estado) VALUES (%s,%s,'Profesor','Activo')",
+                (usuario, crear_hash(clave))
+            )
+            id_usuario = cursor.lastrowid
+            cursor.execute(
+                "INSERT INTO docentes (id_usuario, nombre, apellido, id_grupo) VALUES (%s,%s,%s,%s)",
+                (id_usuario, nombre, apellido, id_grupo)
+            )
+            conexion.commit()
+            messagebox.showinfo(
+                "Cuenta creada",
+                f"Docente asignado a {grupo_seleccionado}.\n\nUsuario: {usuario}\nContraseña inicial: {clave}\n\n"
+                "Entrega estas credenciales al profesor. La contraseña no se podrá consultar después."
+            )
+            cargar_datos()
+            mostrar_director("Docentes")
+        except Error as error:
+            conexion.rollback()
+            messagebox.showerror("Error al crear docente", str(error))
+        finally:
+            cursor.close()
+
+    botones = tk.Frame(tarjeta, bg=COLOR_PANEL)
+    botones.pack(fill="x", pady=(5, 4))
+    crear_boton(botones, "Crear cuenta docente", guardar, COLOR_VERDE).pack(side="left", padx=(0, 8))
+    crear_boton(botones, "Cancelar", lambda: mostrar_director("Docentes"), COLOR_AZUL_OSCURO).pack(side="left")
+
+    tk.Label(
+        tarjeta,
+        text="Cada grupo puede tener un solo docente. El profesor quedará vinculado únicamente al grupo seleccionado.",
+        bg=COLOR_PANEL, fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 9),
+        wraplength=650, justify="left"
+    ).pack(anchor="w", pady=(2, 0))
+
+
+def mostrar_gestion_docentes():
+    mostrar_director("Docentes")
+
+
+def vista_lista_docentes():
+    parent = area_contenido
+    crear_boton(parent, "Agregar docente y asignar grupo", crear_cuenta_docente, COLOR_VERDE).pack(anchor="w", pady=(0, 10))
+    tabla = crear_tabla(parent, ("Grupo", "Docente", "Usuario", "Estado", "Alumnos"), (90, 230, 170, 100, 90), 12)
+    filas = ejecutar_sql(
+        "SELECT g.id_grupo, g.nombre AS grupo, d.nombre, d.apellido, u.usuario, u.estado, "
+        "(SELECT COUNT(*) FROM alumnos a WHERE a.id_grupo=g.id_grupo AND a.estado='Activo') AS alumnos "
+        "FROM grupos g LEFT JOIN docentes d ON d.id_grupo=g.id_grupo "
+        "LEFT JOIN usuarios u ON u.id_usuario=d.id_usuario ORDER BY g.nombre",
+        obtener=True
+    )
+    for i, fila in enumerate(filas or []):
+        nombre = " ".join(p for p in (fila["nombre"] or "", fila["apellido"] or "") if p).strip()
+        tabla.insert("", "end", iid=str(fila["id_grupo"]), values=(
+            fila["grupo"], nombre or "Sin docente asignado", fila["usuario"] or "—",
+            fila["estado"] or "—", fila["alumnos"]
+        ), tags=("par" if i % 2 == 0 else "impar",))
+
+    tk.Label(parent, text="Cada grupo (1A a 6A) puede tener un solo docente asignado.",
+             bg=COLOR_FONDO, fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 9)).pack(anchor="w", pady=5)
+
+    pendientes = ejecutar_sql(
+        "SELECT d.id_docente, d.nombre, d.apellido, u.usuario "
+        "FROM docentes d INNER JOIN usuarios u ON u.id_usuario=d.id_usuario "
+        "WHERE d.id_grupo IS NULL AND u.rol='Profesor' ORDER BY d.id_docente",
+        obtener=True
+    )
+    if pendientes:
+        tk.Label(parent, text="Cuentas de versiones anteriores sin grupo asignado:",
+                 bg=COLOR_FONDO, fg=COLOR_DORADO, font=(FUENTE_TEXTO, 10, "bold")).pack(anchor="w", pady=(12, 3))
+        tabla_pendientes = crear_tabla(parent, ("Docente", "Usuario"), (250, 180), 4)
+        for fila in pendientes:
+            tabla_pendientes.insert("", "end", iid=str(fila["id_docente"]),
+                                    values=(f"{fila['nombre']} {fila['apellido']}", fila["usuario"]))
+        disponibles = obtener_grupos_disponibles()
+        if disponibles:
+            fila_asignar = tk.Frame(parent, bg=COLOR_FONDO)
+            fila_asignar.pack(anchor="w", pady=6)
+            tk.Label(fila_asignar, text="Asignar grupo:", bg=COLOR_FONDO, fg="white").pack(side="left")
+            grupo_var = tk.StringVar(value=disponibles[0]["nombre"])
+            ttk.Combobox(fila_asignar, textvariable=grupo_var,
+                         values=[x["nombre"] for x in disponibles], state="readonly", width=10).pack(side="left", padx=7)
+            def asignar():
+                elegido = tabla_pendientes.selection()
+                if not elegido:
+                    messagebox.showwarning("Asignar grupo", "Selecciona una cuenta docente sin grupo.")
+                    return
+                grupo_rows = ejecutar_sql("SELECT id_grupo FROM grupos WHERE nombre=%s", (grupo_var.get(),), True)
+                if not grupo_rows:
+                    return
+                docente_id = int(elegido[0])
+                ok = ejecutar_sql("UPDATE docentes SET id_grupo=%s WHERE id_docente=%s AND id_grupo IS NULL",
+                                  (grupo_rows[0]["id_grupo"], docente_id))
+                if ok is not None:
+                    messagebox.showinfo("Asignación", f"La cuenta quedó asignada a {grupo_var.get()}.")
+                    cargar_datos()
+                    mostrar_director("Docentes")
+            crear_boton(fila_asignar, "Asignar al docente seleccionado", asignar, COLOR_VERDE).pack(side="left", padx=8)
+
+
+def vista_tabla_alumnos(parent, mostrar_selector=True):
+    global tabla_alumnos_actual
+    if mostrar_selector and str(rol_actual or "").lower() == "directivo":
+        fila = tk.Frame(parent, bg=COLOR_FONDO)
+        fila.pack(fill="x", pady=(0, 8))
+        tk.Label(fila, text="Grupo:", bg=COLOR_FONDO, fg="white",
+                 font=(FUENTE_TEXTO, 11, "bold")).pack(side="left", padx=(0, 8))
+        variable = tk.StringVar(value=grupo_actual)
+        selector = ttk.Combobox(fila, textvariable=variable, values=list(grupos.keys()),
+                                state="readonly", width=12)
+        selector.pack(side="left")
+        def cambiar(_evento=None):
+            global grupo_actual
+            grupo_actual = variable.get()
+            mostrar_director(vista_actual)
+        selector.bind("<<ComboboxSelected>>", cambiar)
+    else:
+        tk.Label(parent, text=f"Grupo asignado: {grupo_docente_nombre or grupo_actual}",
+                 bg=COLOR_FONDO, fg=COLOR_DORADO, font=(FUENTE_TEXTO, 12, "bold")).pack(anchor="w", pady=(0, 8))
+
+    tk.Label(parent, text=f"Lista de alumnos · {date.today().strftime('%d/%m/%Y')}",
+             bg=COLOR_FONDO, fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 10)).pack(anchor="w")
+
+    acciones = tk.Frame(parent, bg=COLOR_FONDO)
+    acciones.pack(fill="x", pady=7)
+    crear_boton(acciones, "Presente", lambda: guardar_asistencia_seleccionada("Presente"), COLOR_VERDE).pack(side="left", padx=3)
+    crear_boton(acciones, "Retardo", lambda: guardar_asistencia_seleccionada("Retardo"), "#946200").pack(side="left", padx=3)
+    crear_boton(acciones, "Falta", lambda: guardar_asistencia_seleccionada("Falta"), COLOR_ROJO).pack(side="left", padx=3)
+    crear_boton(acciones, "Justificante", abrir_formulario_justificante, COLOR_AZUL_OSCURO).pack(side="left", padx=3)
+    crear_boton(acciones, "Incidencia", abrir_formulario_incidencia, COLOR_AZUL).pack(side="left", padx=3)
+    crear_boton(acciones, "Agregar alumno", agregar_alumno, COLOR_VERDE).pack(side="left", padx=3)
+    if str(rol_actual or "").lower() == "directivo":
+        crear_boton(acciones, "Importar CSV", importar_alumnos_csv, COLOR_AZUL_OSCURO).pack(side="left", padx=3)
+        crear_boton(acciones, "Dar de baja", dar_de_baja_alumno_seleccionado, COLOR_ROJO).pack(side="left", padx=3)
+
+    tabla = crear_tabla(parent, ("No. lista", "Nombre completo", "Grupo", "Asistencia de hoy", "Docente responsable"),
+                        (85, 270, 85, 150, 230), 15)
+    tabla_alumnos_actual = tabla
+    idg = id_grupo_actual()
+    lista = obtener_alumnos()
+    docente_map = nombre_docente_por_grupo()
+    nombre_g = grupo_docente_nombre if str(rol_actual or "").lower() == "profesor" else grupo_actual
+    if str(rol_actual or "").lower() == "directivo":
+        nombre_g = grupo_actual
+    for i, alumno in enumerate(lista):
+        estado = alumno["asistencia"].get(str(date.today()), "Sin registrar")
+        docente = docente_map.get(alumno.get("id_grupo"), {}).get("nombre", "Sin asignar")
+        tag_estado = estado.lower() if estado.lower() in ("presente", "retardo", "falta") else ("par" if i % 2 == 0 else "impar")
+        tabla.insert("", "end", iid=str(alumno["id_alumno"]), values=(
+            alumno.get("numero_lista") or "—", alumno["nombre"], nombre_g, estado, docente
+        ), tags=(tag_estado,))
+    if not lista:
+        tk.Label(parent, text="Todavía no hay alumnos registrados en este grupo.",
+                 bg=COLOR_FONDO, fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 11)).pack(anchor="w", pady=8)
+
+
+def vista_inicio_director():
+    parent = area_contenido
+    resumen = ejecutar_sql(
+        "SELECT (SELECT COUNT(*) FROM alumnos WHERE estado='Activo') AS alumnos, "
+        "(SELECT COUNT(*) FROM docentes) AS docentes",
+        obtener=True
+    )
+    datos = resumen[0] if resumen else {"alumnos": 0, "docentes": 0}
+    tarjetas = tk.Frame(parent, bg=COLOR_FONDO)
+    tarjetas.pack(fill="x", pady=(0, 12))
+    for titulo, valor in (("Alumnos activos", datos["alumnos"]), ("Docentes registrados", f"{datos['docentes']} / 6"),
+                          ("Grupos", 6)):
+        tarjeta = tk.Frame(tarjetas, bg=COLOR_PANEL, padx=18, pady=12, highlightbackground="#D5DFEA", highlightthickness=1)
+        tarjeta.pack(side="left", fill="x", expand=True, padx=(0, 10))
+        tk.Label(tarjeta, text=titulo, bg=COLOR_PANEL, fg=COLOR_SUAVE,
+                 font=(FUENTE_TEXTO, 10, "bold")).pack(anchor="w")
+        tk.Label(tarjeta, text=str(valor), bg=COLOR_PANEL, fg=COLOR_AZUL,
+                 font=(FUENTE_TITULO, 23, "bold")).pack(anchor="w", pady=(4, 0))
+
+    # La gestión y creación de cuentas docentes se encuentra únicamente
+    # en el apartado "Grupos y docentes".
+    vista_tabla_alumnos(parent, True)
+
+
+def vista_grupos_docentes():
+    vista_lista_docentes()
+
+
+def vista_reportes_director():
+    global FILTRO_REPORTES
+    parent = area_contenido
+
+    # ===== ENCABEZADO =====
+    tk.Label(parent, text="Reportes e incidencias escolares", bg=COLOR_FONDO,
+             fg="white", font=(FUENTE_TITULO, 22, "bold")).pack(anchor="w", pady=(0, 10))
+
+    # ===== TARJETA SUPERIOR: CARPETA + ESTADÍSTICAS =====
+    top = tk.Frame(parent, bg="#FFFFFF", padx=16, pady=12)
+    top.pack(fill="x", pady=(0, 12))
+    tk.Label(top, text="📁  Carpeta de archivados", bg="#FFFFFF",
+             fg="#0B2A4A", font=(FUENTE_TEXTO, 11, "bold")).pack(anchor="w")
+    fila_carpeta = tk.Frame(top, bg="#FFFFFF")
+    fila_carpeta.pack(fill="x", pady=(6, 0))
+    entry_ruta = tk.Entry(fila_carpeta, font=(FUENTE_TEXTO, 10), bg="#F2F4F7", relief="flat", width=60)
+    entry_ruta.pack(side="left", fill="x", expand=True, padx=(0, 10), ipady=6)
+    entry_ruta.insert(0, CARPETA_EVIDENCIAS)
+    # Ya no usamos elegir_carpeta_reportes aquí, esa es para reportes
+    btn_carpeta = tk.Button(fila_carpeta, text="Cambiar carpeta", bg="#0B2A4A", fg="white",
+                            font=(FUENTE_TEXTO, 10, "bold"), relief="flat", padx=16, pady=6,
+                            cursor="hand2", command=cambiar_carpeta_evidencias)
+    btn_carpeta.pack(side="left")
+    tk.Label(top, text="Al dar Atendido, se crea un .txt en esa carpeta con todo el reporte + seguimiento.",
+             bg="#FFFFFF", fg="#6B7A8F", font=(FUENTE_TEXTO, 9)).pack(anchor="w", pady=(6, 0))
+
+    # ===== FILTRO COMO PÍLDORAS =====
+    fila_filtro = tk.Frame(parent, bg=COLOR_FONDO)
+    fila_filtro.pack(fill="x", pady=(0, 12))
+    tk.Label(fila_filtro, text="Mostrar:", bg=COLOR_FONDO, fg="white",
+             font=(FUENTE_TEXTO, 11, "bold")).pack(side="left", padx=(0, 10))
+
+    def cambiar_filtro(nuevo):
+        global FILTRO_REPORTES
+        FILTRO_REPORTES = nuevo
+        mostrar_director("Reportes")
+
+    for texto, emoji in [("Pendiente", "🟡"), ("Atendido", "🟢"), ("Todos", "📋")]:
+        activo = (FILTRO_REPORTES == texto)
+        color = "#FFC107" if texto == "Pendiente" else "#28A745" if texto == "Atendido" else "#FFFFFF"
+        bg = "#1E3A5F" if activo else "#0B2A4A"
+        b = tk.Button(fila_filtro, text=f"{emoji}  {texto}", bg=bg, fg=color,
+                      font=(FUENTE_TEXTO, 10, "bold"), relief="flat", padx=18, pady=7,
+                      cursor="hand2", command=lambda t=texto: cambiar_filtro(t))
+        b.pack(side="left", padx=4)
+
+    # ===== BUSCAR DATOS =====
+    filtro_sql = ""
+    if FILTRO_REPORTES == "Pendiente":
+        filtro_sql = " WHERE COALESCE(r.Estado,'Pendiente')='Pendiente' "
+    elif FILTRO_REPORTES == "Atendido":
+        filtro_sql = " WHERE r.Estado='Atendido' "
+
+    filas = ejecutar_sql(
+        "SELECT r.Id_reporte AS id_reporte, r.Fecha AS fecha, g.Nombre AS grupo, "
+        "a.Numero_lista AS numero_lista, a.Nombre AS nombre, a.Apellido AS apellido, "
+        "r.Nivel AS nivel, r.Descripcion AS descripcion, r.Registrado_por AS registrado_por, "
+        "COALESCE(r.Estado,'Pendiente') AS estado, COALESCE(r.Seguimiento,'') AS seguimiento "
+        "FROM reportes r INNER JOIN alumnos a ON a.Id_alumno=r.Id_alumno "
+        "INNER JOIN grupos g ON g.Id_grupo=a.Id_grupo " + filtro_sql +
+        "ORDER BY r.Fecha DESC, g.Nombre, a.Numero_lista",
+        obtener=True
+    )
+
+    if not filas:
+        vacio = tk.Frame(parent, bg="#FFFFFF", padx=20, pady=30)
+        vacio.pack(fill="x")
+        tk.Label(vacio, text="✨  No hay reportes en esta vista", bg="#FFFFFF",
+                 fg="#0B2A4A", font=(FUENTE_TEXTO, 13, "bold")).pack()
+        tk.Label(vacio, text="Cuando haya un reporte pendiente, aparecerá aquí como una tarjeta.",
+                 bg="#FFFFFF", fg="#6B7A8F", font=(FUENTE_TEXTO, 10)).pack()
+        return
+
+    # ===== SCROLL PARA LAS TARJETAS =====
+    canvas = tk.Canvas(parent, bg=COLOR_FONDO, highlightthickness=0)
+    scrollbar = tk.Scrollbar(parent, orient="vertical", command=canvas.yview)
+    contenedor = tk.Frame(canvas, bg=COLOR_FONDO)
+    contenedor.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+    canvas.create_window((0, 0), window=contenedor, anchor="nw")
+    canvas.configure(yscrollcommand=scrollbar.set)
+    canvas.pack(side="left", fill="both", expand=True)
+    scrollbar.pack(side="right", fill="y")
+
+    for fila in filas:
+        crear_tarjeta_reporte(contenedor, fila)
+
+    # Scroll con rueda del mouse
+    def _on_mousewheel(event):
+        canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+    canvas.bind_all("<MouseWheel>", _on_mousewheel)
+
+def crear_tarjeta_reporte(parent, r):
+    """Una tarjeta bonita por reporte, con sus 3 botones en la misma tarjeta."""
+    id_reporte = int(r['id_reporte'])
+    alumno = f"{r['nombre']} {r['apellido']}"
+    inicial = r['nombre'][0].upper() if r['nombre'] else "A"
+
+    # Color según nivel
+    nivel = str(r['nivel']).lower()
+    if "grave" in nivel or "alto" in nivel:
+        color_nivel, bg_nivel = "white", "#DC3545"
+    elif "moderado" in nivel or "medio" in nivel:
+        color_nivel, bg_nivel = "#3A2A00", "#FFC107"
+    else:
+        color_nivel, bg_nivel = "white", "#28A745"
+
+    # Color según estado
+    es_atendido = r['estado'] == 'Atendido'
+    color_borde = "#28A745" if es_atendido else "#FFC107"
+
+    card = tk.Frame(parent, bg="white", padx=16, pady=12, highlightthickness=3, highlightbackground=color_borde)
+    card.pack(fill="x", pady=6, padx=2)
+
+    # --- Fila 1: Avatar + Nombre + Fecha ---
+    fila1 = tk.Frame(card, bg="white")
+    fila1.pack(fill="x")
+    avatar = tk.Label(fila1, text=inicial, bg="#0B2A4A", fg="white",
+                      font=(FUENTE_TEXTO, 14, "bold"), width=3, height=1, padx=6, pady=4)
+    avatar.pack(side="left", padx=(0, 12))
+    info = tk.Frame(fila1, bg="white")
+    info.pack(side="left", fill="x", expand=True)
+    tk.Label(info, text=alumno, bg="white", fg="#0B2A4A",
+             font=(FUENTE_TEXTO, 13, "bold")).pack(anchor="w")
+    tk.Label(info, text=f"Grupo {r['grupo']}  •  No. lista {r['numero_lista']}  •  {r['fecha']}  •  Por: {r['registrado_por']}",
+             bg="white", fg="#6B7A8F", font=(FUENTE_TEXTO, 9)).pack(anchor="w")
+    # Badge de nivel
+    tk.Label(fila1, text=f"  {r['nivel']}  ", bg=bg_nivel, fg=color_nivel,
+             font=(FUENTE_TEXTO, 10, "bold"), padx=10, pady=4).pack(side="right")
+    # Badge de estado
+    txt_estado = "✅ ATENDIDO" if es_atendido else "🟡 PENDIENTE"
+    tk.Label(fila1, text=txt_estado, bg="white", fg="#0B2A4A",
+             font=(FUENTE_TEXTO, 9, "bold")).pack(side="right", padx=(0, 10))
+
+    # --- Descripción ---
+    tk.Label(card, text=r['descripcion'], bg="white", fg="#2B2B2B",
+             font=(FUENTE_TEXTO, 11), wraplength=700, justify="left").pack(anchor="w", pady=(10, 2))
+
+    # --- Seguimiento ---
+    seg = r['seguimiento'].strip() if r['seguimiento'] else ""
+    texto_seg = f"📝 Seguimiento: {seg.splitlines()[-1] if seg else 'Sin notas todavía.'}"
+    tk.Label(card, text=texto_seg, bg="white", fg="#6B7A8F",
+             font=(FUENTE_TEXTO, 9, "italic"), wraplength=700, justify="left").pack(anchor="w", pady=(2, 10))
+
+    # --- BOTONES EN LA MISMA TARJETA ---
+    fila_btn = tk.Frame(card, bg="white")
+    fila_btn.pack(fill="x")
+
+    def btn(texto, bg, comando):
+        b = tk.Button(fila_btn, text=texto, bg=bg, fg="white",
+                      font=(FUENTE_TEXTO, 10, "bold"), relief="flat",
+                      padx=16, pady=7, cursor="hand2", command=comando)
+        b.pack(side="left", padx=(0, 8))
+        return b
+
+    if not es_atendido:
+        btn("✅  Atendido  •  Archivar", "#28A745", lambda: archivar_reporte_por_id(id_reporte))
+    else:
+        tk.Label(fila_btn, text="📄 Ya archivado en .txt", bg="white", fg="#28A745",
+                 font=(FUENTE_TEXTO, 10, "bold")).pack(side="left", padx=(0, 8))
+
+    btn("📝  Seguimiento", "#0B7AEA", lambda: abrir_seguimiento_por_id(id_reporte))
+    btn("🗑️  Eliminar", "#DC3545", lambda: eliminar_reporte_por_id(id_reporte))
+
+def archivar_reporte_por_id(id_reporte):
+    filas = ejecutar_sql(
+        "SELECT r.Fecha AS fecha, g.Nombre AS grupo, a.Numero_lista AS numero_lista, "
+        "a.Nombre AS nombre, a.Apellido AS apellido, r.Nivel AS nivel, "
+        "r.Descripcion AS descripcion, r.Registrado_por AS registrado_por, "
+        "COALESCE(r.Seguimiento,'') AS seguimiento, COALESCE(r.Estado,'Pendiente') AS estado "
+        "FROM reportes r INNER JOIN alumnos a ON a.Id_alumno=r.Id_alumno "
+        "INNER JOIN grupos g ON g.Id_grupo=a.Id_grupo WHERE r.Id_reporte=%s",
+        (id_reporte,), True
+    )
+    if not filas:
+        return
+    r = filas[0]
+    if r['estado'] == 'Atendido':
+        messagebox.showinfo("Atendido", "Este reporte ya está archivado.")
+        return
+    alumno = f"{r['nombre']} {r['apellido']}"
+    os.makedirs(CARPETA_REPORTES, exist_ok=True)
+    nombre_limpio = "".join(c if c.isalnum() or c in (" ", "_", "-") else "" for c in alumno).replace(" ", "_")
+    nombre_archivo = f"Reporte_{id_reporte}_{r['fecha']}_{nombre_limpio}.txt"
+    ruta_completa = os.path.join(CARPETA_REPORTES, nombre_archivo)
+    contenido = (
+        "SAT NEZA HQX - REPORTE ARCHIVADO\n"
+        "================================\n"
+        f"ID: {id_reporte}\nFecha: {r['fecha']}\nArchivado: {date.today()}\n"
+        f"Grupo: {r['grupo']}\nNo. Lista: {r['numero_lista']}\nAlumno: {alumno}\n"
+        f"Nivel: {r['nivel']}\nRegistrado por: {r['registrado_por']}\nEstado: Atendido\n\n"
+        f"Descripcion:\n{r['descripcion']}\n\nSeguimiento:\n{r['seguimiento'] or 'Sin notas.'}\n"
+    )
+    try:
+        with open(ruta_completa, "w", encoding="utf-8") as f:
+            f.write(contenido)
+    except Exception as e:
+        messagebox.showerror("Error", f"No se pudo guardar:\n{e}")
+        return
+    ejecutar_sql("UPDATE reportes SET Estado='Atendido' WHERE Id_reporte=%s", (id_reporte,))
+    global FILTRO_REPORTES
+    FILTRO_REPORTES = "Pendiente"
+    messagebox.showinfo("Archivado", f"Guardado en:\n{nombre_archivo}\n\nCarpeta:\n{CARPETA_REPORTES}")
+    recargar_vista_actual()
+
+def eliminar_reporte_por_id(id_reporte):
+    if not messagebox.askyesno("Eliminar", "¿Eliminar este reporte?\nNO se guardará, se borrará por completo."):
+        return
+    ejecutar_sql("DELETE FROM reportes WHERE Id_reporte=%s", (id_reporte,))
+    messagebox.showinfo("Eliminado", "Reporte eliminado.")
+    recargar_vista_actual()
+
+def abrir_seguimiento_por_id(id_reporte):
+    filas = ejecutar_sql(
+        "SELECT a.Nombre AS nombre, a.Apellido AS apellido, r.Descripcion AS descripcion, "
+        "COALESCE(r.Seguimiento,'') AS seguimiento "
+        "FROM reportes r INNER JOIN alumnos a ON a.Id_alumno=r.Id_alumno WHERE r.Id_reporte=%s",
+        (id_reporte,), True
+    )
+    if not filas:
+        return
+    r = filas[0]
+    ventana_form = tk.Toplevel(ventana)
+    ventana_form.title("Seguimiento")
+    ventana_form.geometry("560x440")
+    ventana_form.configure(bg="white")
+    ventana_form.transient(ventana)
+    ventana_form.grab_set()
+    tk.Label(ventana_form, text="📝  Acciones de seguimiento", bg="white", fg="#0B2A4A",
+             font=(FUENTE_TITULO, 18, "bold")).pack(pady=(15, 5))
+    tk.Label(ventana_form, text=f"{r['nombre']} {r['apellido']}  •  {r['descripcion']}",
+             bg="white", fg="#6B7A8F", font=(FUENTE_TEXTO, 10), wraplength=500).pack(padx=20)
+    tk.Label(ventana_form, text="Historial:", bg="white", fg="#0B2A4A",
+             font=(FUENTE_TEXTO, 10, "bold")).pack(anchor="w", padx=20, pady=(15, 0))
+    hist = tk.Text(ventana_form, height=6, font=(FUENTE_TEXTO, 10), bg="#F2F4F7", relief="flat")
+    hist.pack(fill="x", padx=20, pady=5)
+    hist.insert("1.0", r['seguimiento'] or "Sin notas todavía.")
+    hist.configure(state="disabled")
+    tk.Label(ventana_form, text="Nueva nota:", bg="white", fg="#0B2A4A",
+             font=(FUENTE_TEXTO, 10, "bold")).pack(anchor="w", padx=20)
+    entrada = tk.Text(ventana_form, height=4, font=(FUENTE_TEXTO, 10))
+    entrada.pack(fill="x", padx=20, pady=5)
+    def guardar():
+        nota = entrada.get("1.0", "end").strip()
+        if not nota:
+            return
+        nuevo = (r['seguimiento'].strip() + f"\n[{date.today()}] {nota}") if r['seguimiento'].strip() else f"[{date.today()}] {nota}"
+        ejecutar_sql("UPDATE reportes SET Seguimiento=%s WHERE Id_reporte=%s", (nuevo, id_reporte))
+        ventana_form.destroy()
+        messagebox.showinfo("Seguimiento", "Nota guardada.")
+        recargar_vista_actual()
+    tk.Button(ventana_form, text="Guardar nota", bg="#28A745", fg="white",
+              font=(FUENTE_TEXTO, 11, "bold"), relief="flat", padx=20, pady=8,
+              cursor="hand2", command=guardar).pack(pady=10)    
+
+def dar_de_baja_alumno_seleccionado():
+    alumno = seleccionar_alumno_tabla()
+    if not alumno:
+        return
+    confirmar = messagebox.askyesno(
+        "Confirmar baja",
+        f"¿Deseas dar de baja a {alumno['nombre']}? Sus registros históricos se conservarán."
+    )
+    if not confirmar:
+        return
+    ok = ejecutar_sql("UPDATE alumnos SET estado='Baja' WHERE id_alumno=%s", (alumno["id_alumno"],))
+    if ok is not None:
+        recargar_vista_actual()
+        messagebox.showinfo("Alumno", "El alumno quedó dado de baja; su historial se conservó.")
+
+def vista_exportar_reporte_director():
+    parent = area_contenido
+    tk.Label(parent, text="Exportar reporte del grupo", bg=COLOR_FONDO,
+             fg="white", font=(FUENTE_TITULO, 22, "bold")).pack(anchor="w", pady=(0, 10))
+    top = tk.Frame(parent, bg="#FFFFFF", padx=16, pady=12)
+    top.pack(fill="x", pady=(0, 12))
+    tk.Label(top, text="Elige un grupo y exporta su reporte en Bloc de notas o PDF.",
+             bg="#FFFFFF", fg="#6B7A8F", font=(FUENTE_TEXTO, 9)).pack(anchor="w")
+
+    filas_grupos = ejecutar_sql("SELECT Id_grupo, Nombre FROM grupos ORDER BY Nombre", obtener=True)
+    if not filas_grupos:
+        messagebox.showerror("Error", "No hay grupos.")
+        return
+    grupo_var = tk.StringVar(value=filas_grupos[0]["Nombre"])
+    grupo_ids = {f["Nombre"]: f["Id_grupo"] for f in filas_grupos}
+    tk.Label(top, text="Grupo:", bg="#FFFFFF", fg="#0B2A4A",
+             font=(FUENTE_TEXTO, 10, "bold")).pack(anchor="w", pady=(12, 4))
+    ttk.Combobox(top, textvariable=grupo_var, values=[f["Nombre"] for f in filas_grupos],
+                 state="readonly", font=(FUENTE_TEXTO, 10), width=30).pack(anchor="w")
+
+    def exportar():
+        nombre_grupo = grupo_var.get()
+        id_grupo = grupo_ids[nombre_grupo]
+
+        # AQUÍ YA ES TXT O PDF, NO EXCEL
+        ruta = filedialog.asksaveasfilename(
+            defaultextension=".txt",
+            filetypes=[("Bloc de notas", "*.txt"), ("PDF", "*.pdf")],
+            initialfile=f"Reporte_{nombre_grupo}.txt",
+            title="Guardar reporte del grupo"
+        )
+        if not ruta:
+            return
+
+        try:
+            alumnos = ejecutar_sql(
+                "SELECT Numero_lista, Matricula, Nombre, Apellido FROM alumnos WHERE Id_grupo=%s AND Estado='Activo' ORDER BY Numero_lista",
+                (id_grupo,), obtener=True) or []
+            justs = ejecutar_sql(
+                "SELECT j.Id_justificante, a.Nombre, a.Apellido, j.Fecha, j.Motivo, j.Ruta_evidencia "
+                "FROM justificantes j JOIN alumnos a ON j.Id_alumno=a.Id_alumno "
+                "WHERE a.Id_grupo=%s ORDER BY j.Fecha DESC",
+                (id_grupo,), obtener=True) or []
+            asist = ejecutar_sql(
+                "SELECT a.Nombre, a.Apellido, s.Fecha, s.Estado FROM asistencias s "
+                "JOIN alumnos a ON s.Id_alumno=a.Id_alumno WHERE a.Id_grupo=%s ORDER BY s.Fecha DESC",
+                (id_grupo,), obtener=True) or []
+
+            # ===== TXT - BLOC DE NOTAS =====
+            if ruta.endswith(".txt"):
+                with open(ruta, "w", encoding="utf-8") as f:
+                    f.write("SAT NEZA HQX - REPORTE ESCOLAR\n")
+                    f.write(f"Grupo: {nombre_grupo}\n")
+                    f.write(f"Fecha de generación: {date.today()}\n")
+                    f.write("=" * 55 + "\n\n")
+                    f.write("ALUMNOS\n")
+                    for al in alumnos:
+                        f.write(f"{al['Numero_lista']} - {al['Nombre']} {al['Apellido']} - Matricula: {al['Matricula']}\n")
+                    f.write("\nJUSTIFICANTES\n")
+                    for j in justs:
+                        f.write(f"- {j['Fecha']} | {j['Nombre']} {j['Apellido']} | {j['Motivo']} | Evidencia: {j['Ruta_evidencia'] or 'Sin evidencia'}\n")
+                    f.write("\nASISTENCIAS\n")
+                    for a in asist:
+                        f.write(f"- {a['Fecha']} | {a['Nombre']} {a['Apellido']} | {a['Estado']}\n")
+
+            # ===== PDF =====
+            else:
+                try:
+                    from reportlab.lib.pagesizes import letter
+                    from reportlab.pdfgen import canvas
+                except ImportError:
+                    messagebox.showerror("Falta librería", "Para PDF instala esto en tu terminal:\npip install reportlab\n\nPor mientras guarda en .txt")
+                    return
+                c = canvas.Canvas(ruta, pagesize=letter)
+                x, y = 50, 750
+                c.setFont("Helvetica-Bold", 14)
+                c.drawString(x, y, "SAT NEZA HQX - REPORTE ESCOLAR"); y -= 20
+                c.setFont("Helvetica", 11)
+                c.drawString(x, y, f"Grupo: {nombre_grupo}  |  Fecha: {date.today()}"); y -= 25
+                c.setFont("Helvetica-Bold", 12)
+                c.drawString(x, y, "ALUMNOS"); y -= 18
+                c.setFont("Helvetica", 10)
+                for al in alumnos:
+                    if y < 60:
+                        c.showPage(); y = 750; c.setFont("Helvetica", 10)
+                    c.drawString(x, y, f"{al['Numero_lista']} - {al['Nombre']} {al['Apellido']} - {al['Matricula']}"); y -= 15
+                y -= 10
+                c.setFont("Helvetica-Bold", 12); c.drawString(x, y, "JUSTIFICANTES"); y -= 18
+                c.setFont("Helvetica", 10)
+                for j in justs:
+                    if y < 60:
+                        c.showPage(); y = 750; c.setFont("Helvetica", 10)
+                    c.drawString(x, y, f"{j['Fecha']} | {j['Nombre']} {j['Apellido']} | {j['Motivo'][:60]}"); y -= 15
+                c.save()
+
+            messagebox.showinfo("Listo", f"Reporte guardado en:\n{ruta}")
+        except Exception as e:
+            messagebox.showerror("Error", f"No se pudo exportar:\n{e}")
+
+    tk.Button(top, text="📥  Exportar reporte", bg="#0B7AEA", fg="white",
+              font=(FUENTE_TEXTO, 11, "bold"), relief="flat", padx=16, pady=8,
+              command=exportar).pack(anchor="w", pady=(16, 0))
+
+def mostrar_preview_importacion(ruta, lineas, titulo, on_confirmar):
+    """Muestra lo que se va a importar antes de guardarlo.
+    Si es .txt: lo muestra en una ventanita como Bloc de notas.
+    Si es .pdf: lo abre en el navegador + muestra el texto extraído."""
+    import webbrowser
+
+    # Si es PDF, ábrelo en el navegador
+    if ruta.lower().endswith(".pdf"):
+        try:
+            webbrowser.open(ruta)
+        except:
+            pass
+
+    ventana_prev = tk.Toplevel(ventana)
+    ventana_prev.title(f"Vista previa - {titulo}")
+    ventana_prev.geometry("620x520")
+    ventana_prev.configure(bg="white")
+    ventana_prev.transient(ventana)
+    ventana_prev.grab_set()
+
+    tk.Label(ventana_prev, text=f"📄  Archivo: {os.path.basename(ruta)}",
+             bg="white", fg="#0B2A4A", font=(FUENTE_TITULO, 15, "bold")).pack(anchor="w", padx=20, pady=(15, 2))
+    if ruta.lower().endswith(".pdf"):
+        tk.Label(ventana_prev, text="PDF abierto en tu navegador. Abajo ves el texto que se va a importar.",
+                 bg="white", fg="#0B7AEA", font=(FUENTE_TEXTO, 10)).pack(anchor="w", padx=20, pady=(0, 8))
+    else:
+        tk.Label(ventana_prev, text="Contenido del Bloc de notas que vas a importar:",
+                 bg="white", fg="#6B7A8F", font=(FUENTE_TEXTO, 10)).pack(anchor="w", padx=20, pady=(0, 8))
+
+    txt = tk.Text(ventana_prev, font=("Consolas", 11), bg="#F2F4F7", relief="flat", wrap="word")
+    txt.pack(fill="both", expand=True, padx=20, pady=5)
+    txt.insert("1.0", "\n".join(lineas) if lineas else "(Archivo vacío)")
+    txt.configure(state="disabled")
+
+    fila = tk.Frame(ventana_prev, bg="white")
+    fila.pack(fill="x", padx=20, pady=(5, 15))
+    tk.Button(fila, text="✅  Confirmar importación", bg="#28A745", fg="white",
+              font=(FUENTE_TEXTO, 11, "bold"), relief="flat", padx=18, pady=8,
+              cursor="hand2",
+              command=lambda: (ventana_prev.destroy(), on_confirmar())).pack(side="left", padx=(0, 8))
+    tk.Button(fila, text="❌  Cancelar", bg="#DC3545", fg="white",
+              font=(FUENTE_TEXTO, 11, "bold"), relief="flat", padx=18, pady=8,
+              cursor="hand2", command=ventana_prev.destroy).pack(side="left")
+    if ruta.lower().endswith(".pdf"):
+        tk.Button(fila, text="🌐  Abrir PDF en navegador", bg="#0B7AEA", fg="white",
+                  font=(FUENTE_TEXTO, 10, "bold"), relief="flat", padx=12, pady=8,
+                  cursor="hand2", command=lambda: webbrowser.open(ruta)).pack(side="right")
+
+# ===== NUEVO: IMPORTAR REPORTES POR GRUPO - SOLO TXT O PDF =====
+def vista_importar_reportes_grupo():
+    parent = area_contenido
+    tk.Label(parent, text="Importar reportes por grupo", bg=COLOR_FONDO,
+             fg="white", font=(FUENTE_TITULO, 22, "bold")).pack(anchor="w", pady=(0, 10))
+    top = tk.Frame(parent, bg="#FFFFFF", padx=16, pady=12)
+    top.pack(fill="x", pady=(0, 12))
+    tk.Label(top, text="Archivo .txt o .pdf con una línea por reporte:",
+             bg="#FFFFFF", fg="#6B7A8F", font=(FUENTE_TEXTO, 9)).pack(anchor="w")
+    tk.Label(top, text="1 | 2026-11-29 | Leve | No entregó tarea",
+             bg="#FFFFFF", fg="#0B7AEA", font=(FUENTE_TEXTO, 10, "bold")).pack(anchor="w", pady=(4, 0))
+    tk.Label(top, text="Formato: numero_lista | fecha | nivel | descripcion",
+             bg="#FFFFFF", fg="#6B7A8F", font=(FUENTE_TEXTO, 9)).pack(anchor="w")
+
+    filas_grupos = ejecutar_sql("SELECT Id_grupo, Nombre FROM grupos ORDER BY Nombre", obtener=True)
+    if not filas_grupos:
+        return
+    grupo_var = tk.StringVar(value=filas_grupos[0]["Nombre"])
+    grupo_ids = {f["Nombre"]: f["Id_grupo"] for f in filas_grupos}
+    ttk.Combobox(top, textvariable=grupo_var, values=[f["Nombre"] for f in filas_grupos],
+                 state="readonly", font=(FUENTE_TEXTO, 10), width=30).pack(anchor="w", pady=(12, 0))
+
+    def leer_archivo_txt_pdf(ruta):
+        # Devuelve lista de líneas de texto, sea .txt o .pdf
+        if ruta.lower().endswith(".pdf"):
+            try:
+                from PyPDF2 import PdfReader
+            except ImportError:
+                messagebox.showerror("Falta librería", "Para leer PDF instala:\npip install PyPDF2")
+                return None
+            texto = ""
+            reader = PdfReader(ruta)
+            for pagina in reader.pages:
+                texto += (pagina.extract_text() or "") + "\n"
+            return texto.splitlines()
+        else:
+            with open(ruta, "r", encoding="utf-8", errors="ignore") as f:
+                return f.read().splitlines()
+
+    def importar():
+        id_grupo = grupo_ids[grupo_var.get()]
+        ruta = filedialog.askopenfilename(title="Importar reportes", filetypes=[("Bloc de notas", "*.txt"), ("PDF", "*.pdf")])
+        if not ruta:
+            return
+        lineas = leer_archivo_txt_pdf(ruta)
+        if lineas is None:
+            return
+
+        def confirmar():
+            agregados = 0; omitidos = 0
+            for linea in lineas:
+                linea = linea.strip()
+                if not linea or linea.lower().startswith("numero"):
+                    continue
+                partes = [p.strip() for p in linea.split("|")]
+                if len(partes) < 4:
+                    omitidos += 1; continue
+                try:
+                    num = int(partes[0]); fecha = partes[1]; nivel = partes[2]; desc = partes[3]
+                    al = ejecutar_sql("SELECT Id_alumno FROM alumnos WHERE Id_grupo=%s AND Numero_lista=%s AND Estado='Activo'",
+                                      (id_grupo, num), obtener=True)
+                    if not al:
+                        omitidos += 1; continue
+                    ok = ejecutar_sql("INSERT INTO reportes (Id_alumno, Fecha, Nivel, Descripcion, Registrado_por, Estado) VALUES (%s,%s,%s,%s,'Directivo','Pendiente')",
+                                      (al[0]["Id_alumno"], fecha, nivel, desc))
+                    if ok is not None: agregados += 1
+                    else: omitidos += 1
+                except:
+                    omitidos += 1
+            messagebox.showinfo("Importación", f"Reportes agregados: {agregados}\nOmitidos: {omitidos}")
+            recargar_vista_actual()
+
+        mostrar_preview_importacion(ruta, lineas, "Importar reportes por grupo", confirmar)
+
+    tk.Button(top, text="📥  Importar reportes del grupo (.txt / .pdf)", bg="#28A745", fg="white",
+              font=(FUENTE_TEXTO, 11, "bold"), relief="flat", padx=16, pady=8,
+              command=importar).pack(anchor="w", pady=(16, 0))
+
+def preguntar_tipo_importacion():
+    """Ventana propia: ¿Reportes o Justificantes?
+    Devuelve 'reporte', 'justificante' o None si le das Cancelar."""
+    resultado = {"tipo": None}
+
+    ventana_preg = tk.Toplevel(ventana)
+    ventana_preg.title("Importar")
+    ventana_preg.geometry("420x200")
+    ventana_preg.configure(bg="white")
+    ventana_preg.transient(ventana)
+    ventana_preg.grab_set()
+
+    tk.Label(ventana_preg, text="¿Quieres importar Reportes / Justificantes?",
+             bg="white", fg="#0B2A4A", font=(FUENTE_TITULO, 14, "bold"),
+             wraplength=360, justify="center").pack(pady=(25, 5))
+    tk.Label(ventana_preg, text="Elige qué tipo de archivo vas a importar:",
+             bg="white", fg="#6B7A8F", font=(FUENTE_TEXTO, 10)).pack(pady=(0, 15))
+
+    fila = tk.Frame(ventana_preg, bg="white")
+    fila.pack()
+
+    def elegir(tipo):
+        resultado["tipo"] = tipo
+        ventana_preg.destroy()
+
+    tk.Button(fila, text="Reportes", bg="#0B7AEA", fg="white",
+              font=(FUENTE_TEXTO, 11, "bold"), relief="flat", padx=22, pady=8,
+              cursor="hand2", command=lambda: elegir("reporte")).pack(side="left", padx=5)
+    tk.Button(fila, text="Justificantes", bg="#28A745", fg="white",
+              font=(FUENTE_TEXTO, 11, "bold"), relief="flat", padx=22, pady=8,
+              cursor="hand2", command=lambda: elegir("justificante")).pack(side="left", padx=5)
+    tk.Button(fila, text="Cancelar", bg="#DC3545", fg="white",
+              font=(FUENTE_TEXTO, 11, "bold"), relief="flat", padx=18, pady=8,
+              cursor="hand2", command=lambda: elegir(None)).pack(side="left", padx=5)
+
+    ventana.wait_window(ventana_preg)
+    return resultado["tipo"]
+
+# ===== NUEVO: EXPORTAR E IMPORTAR DE UN SOLO ALUMNO - SOLO TXT O PDF =====
+def vista_reporte_un_alumno():
+    parent = area_contenido
+    tk.Label(parent, text="Reportes y justificantes de un alumno", bg=COLOR_FONDO,
+             fg="white", font=(FUENTE_TITULO, 22, "bold")).pack(anchor="w", pady=(0, 10))
+    top = tk.Frame(parent, bg="#FFFFFF", padx=16, pady=12)
+    top.pack(fill="x", pady=(0, 12))
+
+    filas_grupos = ejecutar_sql("SELECT Id_grupo, Nombre FROM grupos ORDER BY Nombre", obtener=True)
+    grupo_var = tk.StringVar(value=filas_grupos[0]["Nombre"] if filas_grupos else "")
+    grupo_ids = {f["Nombre"]: f["Id_grupo"] for f in (filas_grupos or [])}
+    tk.Label(top, text="Grupo:", bg="#FFFFFF", fg="#0B2A4A", font=(FUENTE_TEXTO, 10, "bold")).pack(anchor="w")
+    combo_grupo = ttk.Combobox(top, textvariable=grupo_var, values=[f["Nombre"] for f in (filas_grupos or [])],
+                               state="readonly", width=30)
+    combo_grupo.pack(anchor="w", pady=(4, 8))
+    tk.Label(top, text="Alumno:", bg="#FFFFFF", fg="#0B2A4A", font=(FUENTE_TEXTO, 10, "bold")).pack(anchor="w")
+    alumno_var = tk.StringVar()
+    combo_alumno = ttk.Combobox(top, textvariable=alumno_var, state="readonly", width=45)
+    combo_alumno.pack(anchor="w", pady=(4, 0))
+    alumnos_map = {}
+
+    def cargar_alumnos(_e=None):
+        id_grupo = grupo_ids.get(grupo_var.get())
+        if not id_grupo: return
+        filas = ejecutar_sql("SELECT Id_alumno, Numero_lista, Nombre, Apellido FROM alumnos WHERE Id_grupo=%s AND Estado='Activo' ORDER BY Numero_lista",
+                              (id_grupo,), obtener=True) or []
+        alumnos_map.clear(); valores = []
+        for a in filas:
+            nombre = f"{a['Numero_lista']} - {a['Nombre']} {a['Apellido']}"
+            valores.append(nombre); alumnos_map[nombre] = a["Id_alumno"]
+        combo_alumno.config(values=valores)
+        if valores: alumno_var.set(valores[0])
+    combo_grupo.bind("<<ComboboxSelected>>", cargar_alumnos)
+    cargar_alumnos()
+
+    def leer_archivo_txt_pdf(ruta):
+        if ruta.lower().endswith(".pdf"):
+            try:
+                from PyPDF2 import PdfReader
+            except ImportError:
+                messagebox.showerror("Falta librería", "Para leer PDF instala:\npip install PyPDF2")
+                return None
+            texto = ""
+            reader = PdfReader(ruta)
+            for pagina in reader.pages:
+                texto += (pagina.extract_text() or "") + "\n"
+            return texto.splitlines()
+        else:
+            with open(ruta, "r", encoding="utf-8", errors="ignore") as f:
+                return f.read().splitlines()
+
+    def get_alumno():
+        nombre = alumno_var.get()
+        if not nombre or nombre not in alumnos_map:
+            messagebox.showwarning("Aviso", "Elige un alumno.")
+            return None, nombre
+        return alumnos_map[nombre], nombre
+
+    def exportar_alumno():
+        id_alumno, nombre = get_alumno()
+        if not id_alumno: return
+        ruta = filedialog.asksaveasfilename(defaultextension=".txt",
+            filetypes=[("Bloc de notas", "*.txt"), ("PDF", "*.pdf")],
+            initialfile=f"Reporte_{nombre.replace(' ', '_')}.txt", title="Guardar reporte del alumno")
+        if not ruta: return
+        reps = ejecutar_sql("SELECT Fecha, Nivel, Descripcion, Registrado_por, Estado, Seguimiento FROM reportes WHERE Id_alumno=%s ORDER BY Fecha DESC",
+                            (id_alumno,), obtener=True) or []
+        justs = ejecutar_sql("SELECT Fecha, Motivo, Ruta_evidencia FROM justificantes WHERE Id_alumno=%s ORDER BY Fecha DESC",
+                             (id_alumno,), obtener=True) or []
+        if ruta.endswith(".txt"):
+            with open(ruta, "w", encoding="utf-8") as f:
+                f.write(f"SAT NEZA HQX - REPORTE DE UN ALUMNO\nAlumno: {nombre}\nGrupo: {grupo_var.get()}\nFecha: {date.today()}\n{'='*55}\n\n")
+                f.write("REPORTES / INCIDENCIAS\n")
+                for r in reps: f.write(f"- {r['Fecha']} | {r['Nivel']} | {r['Descripcion']} | {r['Estado']}\n")
+                f.write("\nJUSTIFICANTES\n")
+                for j in justs: f.write(f"- {j['Fecha']} | {j['Motivo']} | Evidencia: {j['Ruta_evidencia'] or 'Sin evidencia'}\n")
+        else:
+            try:
+                from reportlab.lib.pagesizes import letter
+                from reportlab.pdfgen import canvas
+            except ImportError:
+                messagebox.showerror("Falta librería", "Instala: pip install reportlab")
+                return
+            c = canvas.Canvas(ruta, pagesize=letter)
+            x, y = 50, 750
+            c.setFont("Helvetica-Bold", 13); c.drawString(x, y, f"Reporte de: {nombre}"); y -= 25
+            c.setFont("Helvetica", 11); c.drawString(x, y, f"Grupo: {grupo_var.get()} | {date.today()}"); y -= 25
+            c.setFont("Helvetica-Bold", 11); c.drawString(x, y, "REPORTES"); y -= 18
+            c.setFont("Helvetica", 10)
+            for r in reps:
+                if y < 60: c.showPage(); y = 750
+                c.drawString(x, y, f"{r['Fecha']} | {r['Nivel']} | {str(r['Descripcion'])[:70]}"); y -= 15
+            y -= 10; c.setFont("Helvetica-Bold", 11); c.drawString(x, y, "JUSTIFICANTES"); y -= 18
+            c.setFont("Helvetica", 10)
+            for j in justs:
+                if y < 60: c.showPage(); y = 750
+                c.drawString(x, y, f"{j['Fecha']} | {str(j['Motivo'])[:70]}"); y -= 15
+            c.save()
+        messagebox.showinfo("Listo", f"Guardado en:\n{ruta}")
+
+    def importar_alumno():
+        id_alumno, nombre = get_alumno()
+        if not id_alumno: return
+        tipo = preguntar_tipo_importacion()
+        if tipo is None:
+            return
+        es_reporte = (tipo == "reporte")
+        ruta = filedialog.askopenfilename(title="Importar", filetypes=[("Bloc de notas", "*.txt"), ("PDF", "*.pdf")])
+        if not ruta: return
+        lineas = leer_archivo_txt_pdf(ruta)
+        if lineas is None: return
+
+        def confirmar():
+            agregados = 0; omitidos = 0
+            for linea in lineas:
+                linea = linea.strip()
+                if not linea: continue
+                partes = [p.strip() for p in linea.split("|")]
+                try:
+                    if es_reporte:
+                        if len(partes) < 3: omitidos += 1; continue
+                        fecha, nivel, desc = partes[0], partes[1], partes[2]
+                        if not desc: omitidos += 1; continue
+                        ok = ejecutar_sql("INSERT INTO reportes (Id_alumno, Fecha, Nivel, Descripcion, Registrado_por, Estado) VALUES (%s,%s,%s,%s,'Directivo','Pendiente')",
+                                          (id_alumno, fecha, nivel, desc))
+                    else:
+                        if len(partes) < 2: omitidos += 1; continue
+                        fecha, motivo = partes[0], partes[1]
+                        if not motivo: omitidos += 1; continue
+                        ok = ejecutar_sql("INSERT INTO justificantes (Id_alumno, Fecha, Motivo) VALUES (%s,%s,%s)",
+                                          (id_alumno, fecha, motivo))
+                    if ok is not None: agregados += 1
+                    else: omitidos += 1
+                except: omitidos += 1
+            messagebox.showinfo("Importación", f"Agregados para {nombre}: {agregados}\nOmitidos: {omitidos}")
+            recargar_vista_actual()
+
+        titulo_prev = "Importar reporte de un alumno" if es_reporte else "Importar justificante de un alumno"
+        mostrar_preview_importacion(ruta, lineas, titulo_prev, confirmar)
+
+    fila_btn = tk.Frame(top, bg="#FFFFFF")
+    fila_btn.pack(anchor="w", pady=(16, 0))
+    tk.Button(fila_btn, text="📤  Exportar este alumno (.txt / .pdf)", bg="#0B7AEA", fg="white",
+              font=(FUENTE_TEXTO, 11, "bold"), relief="flat", padx=14, pady=8, command=exportar_alumno).pack(side="left", padx=(0, 8))
+    tk.Button(fila_btn, text="📥  Importar para este alumno (.txt / .pdf)", bg="#28A745", fg="white",
+              font=(FUENTE_TEXTO, 11, "bold"), relief="flat", padx=14, pady=8, command=importar_alumno).pack(side="left")
+    tk.Label(top, text="Para importar reportes de un alumno, el .txt debe ser:\n2026-11-29 | Leve | No entregó tarea\nPara justificantes:\n2026-11-28 | Enfermedad",
+             bg="#FFFFFF", fg="#6B7A8F", font=(FUENTE_TEXTO, 9)).pack(anchor="w", pady=(10, 0))
+
+def vista_importar_exportar_archivos():
+    parent = area_contenido
+
+    tk.Label(parent, text="Importar o exportar archivos", bg=COLOR_FONDO,
+             fg="white", font=(FUENTE_TITULO, 22, "bold")).pack(anchor="w", pady=(0, 4))
+    tk.Label(parent, text="Solo se usan Bloc de notas (.txt) y PDF (.pdf). No se usa CSV ni Excel.",
+             bg=COLOR_FONDO, fg=COLOR_DORADO, font=(FUENTE_TEXTO, 11)).pack(anchor="w", pady=(0, 10))
+
+    # ===== SCROLL PARA QUE NO SE CORTE LA 3 =====
+    canvas = tk.Canvas(parent, bg=COLOR_FONDO, highlightthickness=0)
+    scrollbar = tk.Scrollbar(parent, orient="vertical", command=canvas.yview)
+    contenedor = tk.Frame(canvas, bg=COLOR_FONDO)
+    contenedor.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+    canvas.create_window((0, 0), window=contenedor, anchor="nw")
+    canvas.configure(yscrollcommand=scrollbar.set)
+    canvas.pack(side="left", fill="both", expand=True)
+    scrollbar.pack(side="right", fill="y")
+
+    def _on_mousewheel(event):
+        canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+    canvas.bind_all("<MouseWheel>", _on_mousewheel)
+
+    def tarjeta(titulo, descripcion, archivo_perm, boton_texto, color, comando):
+        card = tk.Frame(contenedor, bg="white", padx=18, pady=14, highlightthickness=1, highlightbackground="#D5DFEA")
+        card.pack(fill="x", pady=6)
+        tk.Label(card, text=titulo, bg="white", fg=COLOR_AZUL,
+                 font=(FUENTE_TITULO, 16, "bold")).pack(anchor="w")
+        tk.Label(card, text=descripcion, bg="white", fg=COLOR_TEXTO,
+                 font=(FUENTE_TEXTO, 10), wraplength=750, justify="left").pack(anchor="w", pady=(4, 6))
+        tk.Label(card, text=f"Archivos permitidos: {archivo_perm}", bg="white", fg="#0B7AEA",
+                 font=(FUENTE_TEXTO, 10, "bold")).pack(anchor="w", pady=(0, 10))
+        tk.Button(card, text=boton_texto, bg=color, fg="white",
+                  font=(FUENTE_TEXTO, 11, "bold"), relief="flat", padx=16, pady=8,
+                  cursor="hand2", command=comando).pack(anchor="w")
+
+    tarjeta(
+        "1. Exportar reporte del grupo",
+        "Exporta todos los alumnos de un grupo con sus reportes, justificantes y asistencias.",
+        "Solo para EXPORTAR: .txt (Bloc de notas) y .pdf",
+        "📤  Ir a Exportar reporte del grupo",
+        "#0B7AEA",
+        lambda: mostrar_director("Exportar reporte del grupo")
+    )
+
+    tarjeta(
+        "2. Importar reportes por grupo",
+        "Importa muchos reportes a la vez para un grupo. Cada línea del archivo es un reporte.\nFormato en el archivo:  numero_lista | fecha | nivel | descripcion\nEjemplo:  1 | 2026-11-29 | Leve | No entregó tarea",
+        "Solo para IMPORTAR: .txt (Bloc de notas) y .pdf",
+        "📥  Ir a Importar reportes por grupo",
+        "#28A745",
+        lambda: mostrar_director("Importar reportes")
+    )
+
+    tarjeta(
+        "3. Un alumno - Exportar e importar",
+        "Elige un grupo, luego un alumno.\n• Exportar: guarda sus reportes y justificantes en un solo archivo.\n• Importar: agrega reportes o justificantes solo a ese alumno.\nPara importar reportes:  fecha | nivel | descripcion\nPara importar justificantes:  fecha | motivo",
+        "Para EXPORTAR e IMPORTAR: .txt (Bloc de notas) y .pdf",
+        "👤  Ir a Un alumno",
+        "#946200",
+        lambda: mostrar_director("Un alumno")
+    )
+
+def mostrar_director(vista="Inicio"):
+    global vista_actual, lista_director
+    if not es_director_autorizado():
+        messagebox.showerror("Acceso restringido", "Solo el Director autorizado puede entrar a esta sección.")
+        mostrar_login()
+        return
+    vista_actual = vista
+    opciones = (
+        ("Inicio / Asistencia", lambda: mostrar_director("Inicio")),
+        ("Alumnos", lambda: mostrar_director("Alumnos")),
+        ("Grupos y docentes", lambda: mostrar_director("Docentes")),
+        ("Reportes e incidencias", lambda: mostrar_director("Reportes e incidencias")),
+        ("Justificantes", lambda: mostrar_director("Justificantes")),
+        ("Cambiar contraseña", mostrar_cambiar_clave_director),
+        ("Importar o exportar archivos", lambda: mostrar_director("Importar o exportar")),
+    )
+    titulos = {
+        "Inicio": "Panel general",
+        "Alumnos": "Alumnos y control de asistencia",
+        "Docentes": "Grupos y docentes asignados",
+        "Reportes": "Reportes e incidencias escolares"
+    }
+    construir_panel("DIRECTIVO", titulos.get(vista, "Panel de control"), opciones)
+    if vista in ("Inicio", "Alumnos"):
+        vista_tabla_alumnos(area_contenido, True) if vista == "Alumnos" else vista_inicio_director()
+    elif vista == "Docentes":
+        vista_grupos_docentes()
+    elif vista == "Reportes":
+        vista_reportes_director()
+    elif vista == "Justificantes":
+        vista_justificantes_director()   
+    elif vista == "Reportes e incidencias":
+        vista_reportes_director() 
+    elif vista == "Exportar reporte del grupo":
+        vista_exportar_reporte_director()    
+    elif vista == "Importar reportes":
+        vista_importar_reportes_grupo()
+    elif vista == "Un alumno":
+        vista_reporte_un_alumno()    
+    elif vista == "Importar o exportar":
+        vista_importar_exportar_archivos()    
+    else:
+        vista_tabla_alumnos(area_contenido, True)
+
+
+def mostrar_profesor(vista="Inicio"):
+    global vista_actual, grupo_actual
+    if not grupo_docente_id or not grupo_docente_nombre:
+        messagebox.showerror("Grupo no asignado", "Esta cuenta docente no tiene un grupo asignado. Contacta al Director.")
+        mostrar_login()
+        return
+    grupo_actual = grupo_docente_nombre
+    vista_actual = vista
+    opciones = (
+        ("Mi grupo", lambda: mostrar_profesor("Inicio")),
+        ("Asistencias", lambda: mostrar_profesor("Asistencias")),
+        ("Justificantes", lambda: mostrar_profesor("Justificantes")),
+        ("Calificaciones", lambda: mostrar_profesor("Calificaciones")),
+        ("Incidencias", lambda: mostrar_profesor("Incidencias"))
+    )
+    titulos = {
+        "Inicio": f"Grupo {grupo_docente_nombre} · Lista de alumnos",
+        "Asistencias": f"Asistencia de {grupo_docente_nombre}",
+        "Justificantes": "Justificantes del grupo",
+        "Calificaciones": "Calificaciones del grupo",
+        "Incidencias": "Incidencias y conducta"
+    }
+    construir_panel("DOCENTE", titulos.get(vista, "Panel docente"), opciones)
+    if vista in ("Inicio", "Asistencias"):
+        vista_tabla_alumnos(area_contenido, False)
+    elif vista == "Justificantes":
+        vista_justificantes_tabla()
+    elif vista == "Calificaciones":
+        vista_calificaciones_tabla()
+    elif vista == "Incidencias":
+        vista_incidencias_docente()
+    else:
+        vista_tabla_alumnos(area_contenido, False)
+
+
+# ===== JUSTIFICANTES COMO REPORTES =====
+FILTRO_JUSTIFICANTES = "Todos"
+
+def vista_justificantes_tabla():
+    parent = area_contenido
+    global FILTRO_JUSTIFICANTES
+
+    # ===== TITULO COMO REPORTES (tu construir_panel ya pone uno, este es el segundo como en tu foto) =====
+    tk.Label(parent, text="Justificantes del grupo", bg=COLOR_FONDO,
+             fg="white", font=(FUENTE_TITULO, 22, "bold")).pack(anchor="w", pady=(0, 10))
+
+    # ===== TARJETA SUPERIOR: CARPETA + INFO - IGUAL QUE REPORTES =====
+    top = tk.Frame(parent, bg="#FFFFFF", padx=16, pady=12)
+    top.pack(fill="x", pady=(0, 12))
+    tk.Label(top, text="📁  Carpeta de evidencias", bg="#FFFFFF",
+             fg="#0B2A4A", font=(FUENTE_TEXTO, 11, "bold")).pack(anchor="w")
+    fila_carpeta = tk.Frame(top, bg="#FFFFFF")
+    fila_carpeta.pack(fill="x", pady=(6, 0))
+    entry_ruta = tk.Entry(fila_carpeta, font=(FUENTE_TEXTO, 10), bg="#F2F4F7", relief="flat", width=60)
+    entry_ruta.pack(side="left", fill="x", expand=True, padx=(0, 10), ipady=6)
+    entry_ruta.insert(0, CARPETA_REPORTES)
+    btn_carpeta = tk.Button(fila_carpeta, text="Cambiar carpeta", bg="#0B2A4A", fg="white",
+                            font=(FUENTE_TEXTO, 10, "bold"), relief="flat", padx=16, pady=6,
+                            cursor="hand2", command=lambda: elegir_carpeta_reportes(entry_ruta))
+    btn_carpeta.pack(side="left")
+    tk.Label(top, text="Aquí se guardan las evidencias de los justificantes. Si no subes evidencia, el justificante se guarda igual.",
+             bg="#FFFFFF", fg="#6B7A8F", font=(FUENTE_TEXTO, 9)).pack(anchor="w", pady=(6, 0))
+
+    # ===== FILTRO COMO PÍLDORAS - IGUAL QUE REPORTES =====
+    fila_filtro = tk.Frame(parent, bg=COLOR_FONDO)
+    fila_filtro.pack(fill="x", pady=(0, 12))
+    tk.Label(fila_filtro, text="Mostrar:", bg=COLOR_FONDO, fg="white",
+             font=(FUENTE_TEXTO, 11, "bold")).pack(side="left", padx=(0, 10))
+
+    def cambiar_filtro(nuevo):
+        global FILTRO_JUSTIFICANTES
+        FILTRO_JUSTIFICANTES = nuevo
+        mostrar_profesor("Justificantes")
+
+    for texto, emoji in [("Todos", "📋"), ("Con evidencia", "📎"), ("Sin evidencia", "📄")]:
+        activo = (FILTRO_JUSTIFICANTES == texto)
+        bg = "#1E3A5F" if activo else "#0B2A4A"
+        b = tk.Button(fila_filtro, text=f"{emoji}  {texto}", bg=bg, fg="white",
+                      font=(FUENTE_TEXTO, 10, "bold"), relief="flat", padx=18, pady=7,
+                      cursor="hand2", command=lambda t=texto: cambiar_filtro(t))
+        b.pack(side="left", padx=4)
+
+    # ===== BUSCAR DATOS - SOLO TU TABLA ORIGINAL =====
+    # Si todavía NO pegas lo de evidencia, borra la línea de Ruta_evidencia y el filtro de evidencia no filtra, solo muestra Todos.
+    filtro_sql = ""
+    if FILTRO_JUSTIFICANTES == "Con evidencia":
+        filtro_sql = " AND j.Ruta_evidencia IS NOT NULL AND j.Ruta_evidencia != '' "
+    elif FILTRO_JUSTIFICANTES == "Sin evidencia":
+        filtro_sql = " AND (j.Ruta_evidencia IS NULL OR j.Ruta_evidencia = '') "
+
+    filas = ejecutar_sql(
+        "SELECT j.Id_justificante AS id_justificante, j.Fecha AS fecha, j.Motivo AS motivo, j.Ruta_evidencia AS ruta_evidencia, "
+        "a.Numero_lista AS numero_lista, a.Nombre AS nombre, a.Apellido AS apellido, g.Nombre AS grupo "
+        "FROM justificantes j INNER JOIN alumnos a ON a.Id_alumno=j.Id_alumno "
+        "INNER JOIN grupos g ON g.Id_grupo=a.Id_grupo WHERE g.Nombre=%s " + filtro_sql +
+        "ORDER BY j.Fecha DESC",
+        (grupo_docente_nombre or grupo_actual,), True
+    )
+
+    if not filas:
+        vacio = tk.Frame(parent, bg="#FFFFFF", padx=20, pady=30)
+        vacio.pack(fill="x")
+        tk.Label(vacio, text="✨  No hay justificantes en esta vista", bg="#FFFFFF",
+                 fg="#0B2A4A", font=(FUENTE_TEXTO, 13, "bold")).pack()
+        tk.Label(vacio, text="Cuando guardes un justificante, aparecerá aquí como una tarjeta.",
+                 bg="#FFFFFF", fg="#6B7A8F", font=(FUENTE_TEXTO, 10)).pack()
+    else:
+        # ===== SCROLL IGUAL QUE REPORTES =====
+        canvas = tk.Canvas(parent, bg=COLOR_FONDO, highlightthickness=0)
+        scrollbar = tk.Scrollbar(parent, orient="vertical", command=canvas.yview)
+        contenedor = tk.Frame(canvas, bg=COLOR_FONDO)
+        contenedor.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=contenedor, anchor="nw")
+        canvas.configure(yscrollcommand=scrollbar.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+
+        for fila in filas:
+            crear_tarjeta_justificante(contenedor, fila)
+
+        def _on_mousewheel(event):
+            canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+        canvas.bind_all("<MouseWheel>", _on_mousewheel)
+
+    # ===== ABAJO LA TABLA PARA CREAR UNO NUEVO =====
+    tk.Label(parent, text="Selecciona un alumno abajo y pulsa Justificante para crear uno nuevo:",
+             bg=COLOR_FONDO, fg=COLOR_DORADO, font=(FUENTE_TEXTO, 11, "bold")).pack(anchor="w", pady=(14, 0))
+    vista_tabla_alumnos(parent, False)
+
+def vista_justificantes_director():
+    parent = area_contenido
+
+    tk.Label(parent, text="Justificantes de todos los grupos", bg=COLOR_FONDO,
+             fg="white", font=(FUENTE_TITULO, 22, "bold")).pack(anchor="w", pady=(0, 10))
+
+    top = tk.Frame(parent, bg="#FFFFFF", padx=16, pady=12)
+    top.pack(fill="x", pady=(0, 12))
+    tk.Label(top, text="📁  Carpeta de evidencias", bg="#FFFFFF",
+             fg="#0B2A4A", font=(FUENTE_TEXTO, 11, "bold")).pack(anchor="w")
+    tk.Label(top, text="Aquí se ven TODOS los justificantes que guardaron los profesores, de todos los grupos.",
+             bg="#FFFFFF", fg="#6B7A8F", font=(FUENTE_TEXTO, 9)).pack(anchor="w", pady=(4, 0))
+    tk.Label(top, text=f"Ruta: {CARPETA_EVIDENCIAS}",
+             bg="#FFFFFF", fg="#0B7AEA", font=(FUENTE_TEXTO, 9, "bold")).pack(anchor="w", pady=(2, 0))
+    tk.Button(top, text="📁  Cambiar carpeta", bg="#0B7AEA", fg="white",
+              font=(FUENTE_TEXTO, 10, "bold"), relief="flat", padx=12, pady=6,
+              command=cambiar_carpeta_evidencias).pack(anchor="w", pady=(8, 0))
+
+    # Todos los grupos, no solo el del profesor
+    filas = ejecutar_sql(
+        "SELECT j.Id_justificante AS id_justificante, j.Fecha AS fecha, j.Motivo AS motivo, j.Ruta_evidencia AS ruta_evidencia, "
+        "a.Numero_lista AS numero_lista, a.Nombre AS nombre, a.Apellido AS apellido, g.Nombre AS grupo "
+        "FROM justificantes j INNER JOIN alumnos a ON a.Id_alumno=j.Id_alumno "
+        "INNER JOIN grupos g ON g.Id_grupo=a.Id_grupo "
+        "ORDER BY j.Fecha DESC",
+        (), True
+    )
+
+    if not filas:
+        vacio = tk.Frame(parent, bg="#FFFFFF", padx=20, pady=30)
+        vacio.pack(fill="x")
+        tk.Label(vacio, text="✨  No hay justificantes todavía", bg="#FFFFFF",
+                 fg="#0B2A4A", font=(FUENTE_TEXTO, 13, "bold")).pack()
+        tk.Label(vacio, text="Cuando un profesor guarde un justificante, aparecerá aquí.",
+                 bg="#FFFFFF", fg="#6B7A8F", font=(FUENTE_TEXTO, 10)).pack()
+        return
+
+    canvas = tk.Canvas(parent, bg=COLOR_FONDO, highlightthickness=0)
+    scrollbar = tk.Scrollbar(parent, orient="vertical", command=canvas.yview)
+    contenedor = tk.Frame(canvas, bg=COLOR_FONDO)
+    contenedor.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+    canvas.create_window((0, 0), window=contenedor, anchor="nw")
+    canvas.configure(yscrollcommand=scrollbar.set)
+    canvas.pack(side="left", fill="both", expand=True)
+    scrollbar.pack(side="right", fill="y")
+
+    for fila in filas:
+        crear_tarjeta_justificante(contenedor, fila)
+
+    def _on_mousewheel(event):
+        canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+    canvas.bind_all("<MouseWheel>", _on_mousewheel)
+
+def archivar_justificante_por_id(id_justificante):
+    filas = ejecutar_sql(
+        "SELECT j.Fecha AS fecha, j.Motivo AS motivo, j.Ruta_evidencia AS ruta_evidencia, "
+        "a.Nombre AS nombre, a.Apellido AS apellido, a.Numero_lista AS numero_lista, g.Nombre AS grupo "
+        "FROM justificantes j INNER JOIN alumnos a ON a.Id_alumno=j.Id_alumno "
+        "INNER JOIN grupos g ON g.Id_grupo=a.Id_grupo WHERE j.Id_justificante=%s",
+        (id_justificante,), True
+    )
+    if not filas:
+        return
+    r = filas[0]
+    alumno = f"{r['nombre']} {r['apellido']}"
+    os.makedirs(CARPETA_EVIDENCIAS, exist_ok=True)
+    nombre_limpio = "".join(c if c.isalnum() or c in (" ", "_", "-") else "" for c in alumno).replace(" ", "_")
+    nombre_archivo = f"Justificante_{id_justificante}_{r['fecha']}_{nombre_limpio}.txt"
+    ruta_completa = os.path.join(CARPETA_EVIDENCIAS, nombre_archivo)
+    contenido = (
+        "SAT NEZA HQX - JUSTIFICANTE ARCHIVADO\n"
+        "====================================\n"
+        f"ID: {id_justificante}\nFecha falta: {r['fecha']}\nArchivado: {date.today()}\n"
+        f"Grupo: {r['grupo']}\nNo. Lista: {r['numero_lista']}\nAlumno: {alumno}\n\n"
+        f"Motivo:\n{r['motivo']}\n\nEvidencia:\n{r['ruta_evidencia'] or 'Sin evidencia adjunta'}\n"
+    )
+    try:
+        with open(ruta_completa, "w", encoding="utf-8") as f:
+            f.write(contenido)
+    except Exception as e:
+        messagebox.showerror("Error", f"No se pudo archivar:\n{e}")
+        return
+    messagebox.showinfo("Archivado", f"Guardado en:\n{nombre_archivo}\n\nCarpeta:\n{CARPETA_EVIDENCIAS}")
+
+def crear_tarjeta_justificante(parent, r):
+    """Tarjeta igualita a la de Reportes de tu foto."""
+    id_jus = int(r['id_justificante'])
+    alumno = f"{r['nombre']} {r['apellido']}"
+    inicial = r['nombre'][0].upper() if r['nombre'] else "A"
+
+    card = tk.Frame(parent, bg="white", padx=16, pady=12, highlightthickness=3, highlightbackground="#28A745")
+    card.pack(fill="x", pady=6, padx=2)
+
+    # Fila 1: Avatar + Nombre + Fecha - IGUAL QUE TU FOTO
+    fila1 = tk.Frame(card, bg="white")
+    fila1.pack(fill="x")
+    avatar = tk.Label(fila1, text=inicial, bg="#0B2A4A", fg="white",
+                      font=(FUENTE_TEXTO, 14, "bold"), width=3, height=1, padx=6, pady=4)
+    avatar.pack(side="left", padx=(0, 12))
+    info = tk.Frame(fila1, bg="white")
+    info.pack(side="left", fill="x", expand=True)
+    tk.Label(info, text=alumno, bg="white", fg="#0B2A4A",
+             font=(FUENTE_TEXTO, 13, "bold")).pack(anchor="w")
+    tk.Label(info, text=f"Grupo {r['grupo']}  •  No. lista {r['numero_lista']}  •  Fecha falta: {r['fecha']}",
+             bg="white", fg="#6B7A8F", font=(FUENTE_TEXTO, 9)).pack(anchor="w")
+    tk.Label(fila1, text="  JUSTIFICANTE  ", bg="#28A745", fg="white",
+             font=(FUENTE_TEXTO, 10, "bold"), padx=10, pady=4).pack(side="right")
+
+    # Motivo - como la Descripción de Reportes
+    tk.Label(card, text=r['motivo'], bg="white", fg="#2B2B2B",
+             font=(FUENTE_TEXTO, 11), wraplength=700, justify="left").pack(anchor="w", pady=(10, 10))
+
+    # Botones en la misma tarjeta
+    fila_btn = tk.Frame(card, bg="white")
+    fila_btn.pack(fill="x")
+    def btn(texto, bg, comando):
+        b = tk.Button(fila_btn, text=texto, bg=bg, fg="white",
+                      font=(FUENTE_TEXTO, 10, "bold"), relief="flat",
+                      padx=16, pady=7, cursor="hand2", command=comando)
+        b.pack(side="left", padx=(0, 8))
+        return b
+
+    if r.get('ruta_evidencia'):
+        btn("📎  Ver evidencia", "#0B7AEA", lambda: abrir_evidencia_justificante(r.get('ruta_evidencia')))
+    else:
+        tk.Label(fila_btn, text="Sin evidencia", bg="white", fg="#6B7A8F",
+                 font=(FUENTE_TEXTO, 10, "italic")).pack(side="left", padx=(0, 8))
+
+    btn("📁  Archivar", "#946200", lambda: archivar_justificante_por_id(id_jus))
+    btn("🗑️  Eliminar", "#DC3545", lambda: eliminar_justificante_por_id(id_jus))
+
+def eliminar_justificante_por_id(id_justificante):
+    if not messagebox.askyesno("Eliminar", "¿Eliminar este justificante?"):
+        return
+    ejecutar_sql("DELETE FROM justificantes WHERE Id_justificante=%s", (id_justificante,))
+    messagebox.showinfo("Eliminado", "Justificante eliminado.")
+    recargar_vista_actual()
+
+def abrir_evidencia_justificante(ruta):
+    import webbrowser
+    if ruta and os.path.exists(ruta):
+        webbrowser.open(ruta)
+    else:
+        messagebox.showwarning("Evidencia", "No se encontró el archivo de evidencia.")
+
+def vista_calificaciones_tabla():
+    parent = area_contenido
+    filas_alumnos = obtener_alumnos()
+    encabezado = tk.Frame(parent, bg=COLOR_FONDO)
+    encabezado.pack(fill="x", pady=(0, 7))
+    tabla = crear_tabla(parent, ("No. lista", "Alumno", "Calificaciones registradas", "Promedio"),
+                        (90, 240, 280, 110), 15)
+    for i, alumno in enumerate(filas_alumnos):
+        notas = alumno["calificaciones"]
+        promedio = sum(notas) / len(notas) if notas else 0
+        tabla.insert("", "end", iid=str(alumno["id_alumno"]), values=(
+            alumno["numero_lista"], alumno["nombre"], ", ".join(f"{n:g}" for n in notas) or "Sin registrar",
+            f"{promedio:.2f}" if notas else "—"
+        ), tags=("par" if i % 2 == 0 else "impar",))
+    crear_boton(encabezado, "Registrar calificación del alumno seleccionado",
+                lambda: registrar_calificacion_desde_tabla(tabla), COLOR_VERDE).pack(side="left")
+
+
+def registrar_calificacion_desde_tabla(tabla):
+    seleccion = tabla.selection()
+    if not seleccion:
+        messagebox.showwarning("Calificación", "Selecciona un alumno de la tabla.")
+        return
+    id_alumno = int(seleccion[0])
+    nota_texto = simpledialog.askstring("Calificación", "Escribe una calificación de 0 a 10:")
+    if not nota_texto:
+        return
+    try:
+        nota = float(nota_texto)
+        if nota < 0 or nota > 10:
+            raise ValueError
+    except ValueError:
+        messagebox.showwarning("Calificación no válida", "La calificación debe ser un número entre 0 y 10.")
+        return
+    ok = ejecutar_sql(
+        "INSERT INTO calificaciones (id_alumno, calificacion, fecha) VALUES (%s,%s,%s)",
+        (id_alumno, nota, date.today())
+    )
+    if ok is not None:
+        cargar_datos()
+        mostrar_profesor("Calificaciones")
+        messagebox.showinfo("Calificación", "La calificación se guardó correctamente.")
+
+
+def vista_incidencias_docente():
+    parent = area_contenido
+    tk.Label(parent, text="Selecciona un alumno de tu grupo y usa el botón Incidencia.",
+             bg=COLOR_FONDO, fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 10)).pack(anchor="w")
+    vista_tabla_alumnos(parent, False)
+
+
+
+def mostrar_reporte_conducta_director():
+    mostrar_director("Reportes")
+
+
+def mostrar_cambiar_clave_director():
+    global vista_actual
+    vista_actual = "Seguridad"
+    if not es_director_autorizado():
+        messagebox.showerror("Acceso restringido", "Solo el Director puede cambiar esta contraseña.")
+        mostrar_login()
+        return
+    parent = construir_panel("DIRECTIVO", "Seguridad de la cuenta", (
+        ("Volver al panel", lambda: mostrar_director("Inicio")),
+        ("Alumnos", lambda: mostrar_director("Alumnos")),
+        ("Grupos y docentes", lambda: mostrar_director("Docentes"))
+    ))
+    tarjeta = tk.Frame(parent, bg=COLOR_PANEL, padx=25, pady=20)
+    tarjeta.pack(fill="x", pady=8)
+    campos = {}
+    for etiqueta, llave in (("Contraseña actual", "actual"), ("Nueva contraseña", "nueva"),
+                            ("Confirmar nueva contraseña", "confirmar")):
+        tk.Label(tarjeta, text=etiqueta, bg=COLOR_PANEL, fg=COLOR_TEXTO,
+                 font=(FUENTE_TEXTO, 10, "bold")).pack(anchor="w", pady=(7, 2))
+        campo = tk.Entry(tarjeta, show="*", font=(FUENTE_TEXTO, 11))
+        campo.pack(fill="x", ipady=5)
+        campos[llave] = campo
+    aviso = tk.Label(tarjeta, text="", bg=COLOR_PANEL, fg=COLOR_ROJO)
+    aviso.pack(anchor="w", pady=5)
+
+    def guardar():
+        actual, nueva, confirmar = (campos[k].get() for k in ("actual", "nueva", "confirmar"))
+        if not all((actual, nueva, confirmar)):
+            aviso.config(text="Completa todos los campos.")
+            return
+        if len(nueva) < 8:
+            aviso.config(text="La nueva contraseña debe tener al menos 8 caracteres.")
+            return
+        if nueva != confirmar:
+            aviso.config(text="Las contraseñas no coinciden.")
+            return
+        filas = ejecutar_sql("SELECT contrasena FROM usuarios WHERE id_usuario=%s", (usuario_actual_id,), True)
+        if not filas or not comprobar_clave(actual, filas[0]["contrasena"]):
+            aviso.config(text="La contraseña actual es incorrecta.")
+            return
+        ok = ejecutar_sql("UPDATE usuarios SET contrasena=%s WHERE id_usuario=%s",
+                          (crear_hash(nueva), usuario_actual_id))
+        if ok is not None:
+            messagebox.showinfo("Seguridad", "La contraseña se actualizó correctamente.")
+            mostrar_director("Inicio")
+    crear_boton(tarjeta, "Guardar nueva contraseña", guardar, COLOR_VERDE).pack(anchor="w", pady=10)
+
+
+def mostrar_lista(parent, altura=10):
+    lista = tk.Listbox(parent, height=altura, font=(FUENTE_TEXTO, 10), bg=COLOR_PANEL,
+                       fg=COLOR_TEXTO, selectbackground=COLOR_AZUL, selectforeground="white", relief="flat")
+    lista.pack(fill="both", expand=True, padx=5, pady=8)
+    return lista
+
+
+def mostrar_selector_grupo(parent, funcion_cambio=None):
+    """No permite que el docente cambie fuera de su grupo."""
+    fila = tk.Frame(parent, bg=COLOR_FONDO)
+    fila.pack(fill="x", padx=8, pady=6)
+    if str(rol_actual or "").lower() == "profesor":
+        tk.Label(fila, text=f"Grupo asignado: {grupo_docente_nombre}", bg=COLOR_FONDO,
+                 fg=COLOR_DORADO, font=(FUENTE_TEXTO, 11, "bold")).pack(side="left")
+        return None
+    tk.Label(fila, text="Grupo escolar:", bg=COLOR_FONDO, fg="white",
+             font=(FUENTE_TEXTO, 11, "bold")).pack(side="left", padx=(0, 8))
+    variable = tk.StringVar(value=grupo_actual)
+    selector = ttk.Combobox(fila, textvariable=variable, values=list(grupos.keys()), state="readonly", width=12)
+    selector.pack(side="left")
+    def cambiar(_evento=None):
+        global grupo_actual
+        grupo_actual = variable.get()
+        if funcion_cambio:
+            funcion_cambio()
+    selector.bind("<<ComboboxSelected>>", cambiar)
+    return selector
+
+
+def buscar_alumno(nombre):
+    for alumno in obtener_alumnos():
+        if alumno["nombre"] == nombre:
+            return alumno
+    return None
+
+
+def agregar_alumno_profesor():
+    agregar_alumno()
+
+
+def mover_fecha_director(dias):
+    global fecha_seleccionada
+    fecha_seleccionada += timedelta(days=dias)
+    mostrar_director(vista_actual)
+
+
+def actualizar_lista_director():
+    # Las listas antiguas fueron sustituidas por Treeview en el nuevo panel.
+    if usuario_actual_id and str(rol_actual).lower() == "directivo":
+        mostrar_director(vista_actual)
+
+
+def ejecutar_sql(consulta, valores=(), obtener=False):
+    """Ejecuta consultas y siempre cierra el cursor."""
+    cursor = None
+    try:
+        cursor = conexion.cursor(dictionary=True, buffered=True)
+        cursor.execute(consulta, valores)
+        if obtener:
+            return cursor.fetchall()
+        conexion.commit()
+        return cursor.lastrowid
+    except Error as error:
+        if conexion and conexion.is_connected():
+            conexion.rollback()
+        messagebox.showerror("Error de base de datos", str(error))
+        return None
+    finally:
+        if cursor is not None:
+            try:
+                cursor.close()
+            except Error:
+                pass
+
+
+def programar_actualizacion_automatica():
+    """Sincroniza la información desde MySQL cada 8 segundos cuando hay sesión."""
+    try:
+        if usuario_actual_id is not None and conexion and conexion.is_connected():
+            cargar_datos()
+            hay_ventana_secundaria = any(
+                isinstance(widget, tk.Toplevel) for widget in ventana.winfo_children()
+            )
+            # Refresca las tablas de consulta para reflejar cambios de otros equipos.
+            if not hay_ventana_secundaria and vista_actual in (
+                "Inicio", "Alumnos", "Reportes", "Asistencias"
+            ):
+                if str(rol_actual or "").lower() == "directivo":
+                    mostrar_director(vista_actual)
+                else:
+                    mostrar_profesor(vista_actual)
+    except (Error, tk.TclError):
+        pass
+    finally:
+        try:
+            ventana.after(8000, programar_actualizacion_automatica)
+        except tk.TclError:
+            pass
+
+
+def mostrar_login():
+    """Inicio de sesión: MySQL identifica el rol y el grupo del profesor."""
+    global usuario_actual_id, rol_actual, grupo_docente_id, grupo_docente_nombre, grupo_actual
+    usuario_actual_id = None
+    rol_actual = None
+    grupo_docente_id = None
+    grupo_docente_nombre = None
+    limpiar_ventana()
+    ventana.configure(bg=COLOR_FONDO)
+
+    contenedor = tk.Frame(ventana, bg=COLOR_FONDO)
+    contenedor.pack(fill="both", expand=True)
+    tk.Label(contenedor, text="SAT NEZA HQX", font=(FUENTE_TITULO, 34, "bold"),
+             fg="white", bg=COLOR_FONDO).pack(pady=(35, 5))
+    tk.Label(contenedor, text="SISTEMA DE CONTROL ESCOLAR", font=(FUENTE_TEXTO, 15, "bold"),
+             fg=COLOR_DORADO, bg=COLOR_FONDO).pack(pady=(0, 12))
+    tk.Label(contenedor, text="COMPROMETIDOS CON LA EDUCACIÓN Y EL FUTURO",
+             font=(FUENTE_TEXTO, 11), fg="#D5DFEA", bg=COLOR_FONDO).pack(pady=(0, 15))
+
+    tarjeta = tk.Frame(contenedor, bg=COLOR_PANEL, padx=48, pady=30,
+                       highlightbackground=COLOR_DORADO, highlightthickness=2)
+    tarjeta.pack(padx=20, pady=8)
+    tk.Label(tarjeta, text="Inicio de sesión", font=(FUENTE_TITULO, 27, "bold"),
+             fg=COLOR_AZUL, bg=COLOR_PANEL).pack(pady=(0, 5))
+    tk.Label(tarjeta, text="Ingresa tus credenciales para continuar", font=(FUENTE_TEXTO, 11),
+             fg=COLOR_SUAVE, bg=COLOR_PANEL).pack(pady=(0, 18))
+
+    tk.Label(tarjeta, text="Usuario", font=(FUENTE_TEXTO, 11, "bold"),
+             fg=COLOR_TEXTO, bg=COLOR_PANEL).pack(anchor="w")
+    entrada_usuario = crear_campo(tarjeta, ancho=38)
+    entrada_usuario.pack(fill="x", pady=(5, 12), ipady=6)
+    tk.Label(tarjeta, text="Contraseña", font=(FUENTE_TEXTO, 11, "bold"),
+             fg=COLOR_TEXTO, bg=COLOR_PANEL).pack(anchor="w")
+    fila_clave = tk.Frame(tarjeta, bg=COLOR_PANEL)
+    fila_clave.pack(fill="x", pady=(5, 12))
+    entrada_clave = crear_campo(fila_clave, ancho=32, ocultar=True)
+    entrada_clave.pack(side="left", fill="x", expand=True, ipady=6)
+    ver = tk.BooleanVar(value=False)
+    def alternar():
+        ver.set(not ver.get())
+        entrada_clave.configure(show="" if ver.get() else "*")
+        ojo.configure(text="Ocultar" if ver.get() else "👁")
+    ojo = tk.Button(fila_clave, text="👁", command=alternar, bg=COLOR_DORADO, fg=COLOR_AZUL,
+                    relief="flat", cursor="hand2", padx=10)
+    ojo.pack(side="left", padx=(7, 0), ipady=5)
+
+    def ingresar():
+        global usuario_actual_id, rol_actual, grupo_docente_id, grupo_docente_nombre, grupo_actual
+        usuario = entrada_usuario.get().strip()
+        clave = entrada_clave.get()
+        if not usuario or not clave:
+            messagebox.showwarning("Inicio de sesión", "Escribe tu usuario y contraseña.")
+            return
+        cuenta = ejecutar_sql(
+            "SELECT id_usuario, usuario, contrasena, rol FROM usuarios "
+            "WHERE usuario=%s AND estado='Activo'", (usuario,), True
+        )
+        if not cuenta or not comprobar_clave(clave, cuenta[0]["contrasena"]):
+            messagebox.showerror("Acceso denegado", "El usuario o la contraseña son incorrectos.")
+            return
+        id_usuario = cuenta[0]["id_usuario"]
+        rol = (cuenta[0]["rol"] or "").strip().lower()
+        if rol == "directivo":
+            director = ejecutar_sql(
+                "SELECT d.id_usuario FROM control_sistema c "
+                "INNER JOIN directores d ON d.id_director=c.id_director WHERE c.id_control=1", obtener=True
+            )
+            if not director or director[0]["id_usuario"] != id_usuario:
+                messagebox.showerror("Acceso denegado", "Esta cuenta no es el Director autorizado.")
+                return
+            destino = mostrar_director
+        elif rol == "profesor":
+            docente = ejecutar_sql(
+                "SELECT d.id_grupo, g.nombre AS grupo FROM docentes d "
+                "INNER JOIN grupos g ON g.id_grupo=d.id_grupo "
+                "WHERE d.id_usuario=%s", (id_usuario,), True
+            )
+            if not docente or docente[0]["id_grupo"] is None:
+                messagebox.showerror("Grupo no asignado", "El Director debe asignar un grupo a esta cuenta antes de ingresar.")
+                return
+            grupo_docente_id = docente[0]["id_grupo"]
+            grupo_docente_nombre = docente[0]["grupo"]
+            grupo_actual = grupo_docente_nombre
+            destino = mostrar_profesor
+        else:
+            messagebox.showerror("Acceso denegado", "La cuenta no tiene un rol autorizado.")
+            return
+        if not cuenta[0]["contrasena"].startswith("pbkdf2$"):
+            ejecutar_sql("UPDATE usuarios SET contrasena=%s WHERE id_usuario=%s", (crear_hash(clave), id_usuario))
+        usuario_actual_id = id_usuario
+        rol_actual = cuenta[0]["rol"]
+        cargar_datos()
+        destino("Inicio")
+
+    crear_boton(tarjeta, "Ingresar", ingresar, COLOR_AZUL_OSCURO).pack(fill="x", pady=(12, 7), ipady=7)
+    entrada_clave.bind("<Return>", lambda _evento: ingresar())
+    entrada_usuario.bind("<Return>", lambda _evento: entrada_clave.focus_set())
+
+    if not director_ya_registrado():
+        crear_boton(tarjeta, "Crear cuenta inicial del Director", mostrar_registro, COLOR_VERDE).pack(fill="x", ipady=7)
+        tk.Label(tarjeta, text="Este registro solo está disponible una vez, durante la configuración inicial.",
+                 bg=COLOR_PANEL, fg=COLOR_SUAVE, wraplength=350, font=(FUENTE_TEXTO, 9)).pack(pady=(7, 0))
+    else:
+        tk.Label(tarjeta, text="Las cuentas docentes son creadas y asignadas por el Director.",
+                 bg=COLOR_PANEL, fg=COLOR_SUAVE, wraplength=350, font=(FUENTE_TEXTO, 9)).pack(pady=(7, 0))
+    tk.Label(contenedor, text="ASISTENCIA  •  RETARDOS  •  FALTAS  •  INCIDENCIAS",
+             font=(FUENTE_TEXTO, 10, "bold"), fg=COLOR_DORADO, bg=COLOR_FONDO).pack(pady=18)
+
+
+# Arranque: ejecutar solo esta versión de la interfaz.
+if __name__ == "__main__":
+    if conectar_bd():
+        if cargar_datos():
+            mostrar_login()
+            try:
+                ventana.after(8000, programar_actualizacion_automatica)
+                ventana.mainloop()
+            finally:
+                if conexion and conexion.is_connected():
+                    conexion.close()
