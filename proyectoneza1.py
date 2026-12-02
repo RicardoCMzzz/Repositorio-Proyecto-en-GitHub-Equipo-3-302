@@ -449,12 +449,12 @@ def mostrar_encabezado(titulo, rol):
         fg=COLOR_DORADO
     ).pack(side="left", padx=15)
 
-    crear_boton(
+     crear_boton(
         barra,
         "Cerrar sesión",
         mostrar_login,
         COLOR_AZUL_OSCURO
-    ).pack(side="right")
+    ).pack(side="left")
 
 
 def crear_area_contenido():
