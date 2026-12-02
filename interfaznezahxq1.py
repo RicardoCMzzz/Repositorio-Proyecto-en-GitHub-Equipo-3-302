@@ -138,6 +138,14 @@ COLOR_VERDE = "#2E7D32"
 COLOR_ROJO = "#B71C1C"
 COLOR_AMARILLO = "#DCEAF5"
 
+# ===== BURBUJA ROJA CERRAR SESIÓN =====
+def crear_burbuja_roja(parent, texto, comando):
+    burbuja = tk.Canvas(parent, width=160, height=40, bg=COLOR_AZUL_OSCURO, highlightthickness=0, cursor="hand2")
+    burbuja.create_oval(2, 2, 158, 38, fill=COLOR_ROJO, outline="#B71C1C", width=2)
+    burbuja.create_text(80, 20, text=texto, fill="white", font=("Arial", 11, "bold"))
+    burbuja.bind("<Button-1>", lambda e: comando())
+    return burbuja
+
 ARCHIVO_RUTA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ruta_evidencias.json")
 
 def cargar_ruta_evidencias():
