@@ -1156,7 +1156,6 @@ grupo_docente_id = None
 grupo_docente_nombre = None
 tabla_alumnos_actual = None
 
-
 def preparar_esquema_complementario():
     """Migra alumnos y docentes sin borrar datos ni tablas existentes."""
     cursor = conexion.cursor(dictionary=True, buffered=True)
@@ -1785,6 +1784,11 @@ def abrir_formulario_incidencia(alumno=None):
             (alumno["id_alumno"], date.today(), nivel.get(), texto, quien)
         )
         if ok is not None:
+                        # ===== CARTA AUTOMATICA - NO CAMBIA LO ANTERIOR =====
+            id_carta = verificar_y_generar_carta(alumno["id_alumno"], ok, nivel.get())
+            if id_carta:
+                if messagebox.askyesno("Carta Compromiso", "Se genero una Carta Compromiso para este alumno.\n¿Quieres abrirla para imprimirla ahora?", parent=ventana_form):
+                    abrir_carta_compromiso(id_carta)
             nivel_aviso = nivel.get()
             titulo_aviso = f"Incidencia {nivel_aviso.lower()} · {alumno['nombre']}"
             notificar_director_desde_docente(
@@ -2398,6 +2402,102 @@ def vista_reportes_director():
         canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
     canvas.bind_all("<MouseWheel>", _on_mousewheel)
 
+def generar_carta_compromiso(id_alumno, id_reporte, motivo_generacion, motivo_marcado):
+    """Genera la Carta Compromiso en .txt y la deja lista para imprimir. No borra reportes."""
+    filas = ejecutar_sql(
+        "SELECT a.Nombre AS nombre, a.Apellido AS apellido, a.Numero_lista AS numero_lista, "
+        "g.Nombre AS grupo FROM alumnos a INNER JOIN grupos g ON g.Id_grupo=a.Id_grupo "
+        "WHERE a.Id_alumno=%s", (id_alumno,), True
+    )
+    if not filas:
+        return None
+    r = filas[0]
+    alumno = f"{r['nombre']} {r['apellido']}"
+    hoy = date.today()
+    # Para no generar 2 cartas por el mismo reporte
+    existe = ejecutar_sql(
+        "SELECT id_carta FROM cartas_compromiso WHERE id_reporte=%s", (id_reporte,), True
+    )
+    if existe:
+        return existe[0]["id_carta"]
+
+    os.makedirs(CARPETA_REPORTES, exist_ok=True)
+    nombre_limpio = "".join(c if c.isalnum() or c in (" ", "_", "-") else "" for c in alumno).replace(" ", "_")
+    nombre_archivo = f"Carta_Compromiso_{id_alumno}_{hoy}_{nombre_limpio}.txt"
+    ruta = os.path.join(CARPETA_REPORTES, nombre_archivo)
+
+    # Marcar la casilla que corresponde, igual que tu PDF
+    marcas = {
+        "Inasistencias frecuentes": "[ ]",
+        "Retardos reiterados": "[ ]",
+        "Incidencia de convivencia / conducta": "[ ]",
+        "Situación de salud o seguimiento especial": "[ ]",
+    }
+    if motivo_marcado in marcas:
+        marcas[motivo_marcado] = "[X]"
+
+    contenido = (
+        "CARTA COMPROMISO DE ACOMPANAMIENTO ESCOLAR\n"
+        "Escuela Primaria Nezahualcoyotl - Seguimiento de Asistencia y Bienestar Escolar\n"
+        f"Lugar y fecha: ___________________________  {hoy.strftime('%d/%m/%Y')}\n\n"
+        f"Quien suscribe, C. ________________________________________, en mi caracter de madre / padre / tutor/a del alumno/a {alumno}, "
+        f"cursante del ____ grado, grupo {r['grupo']}, reconozco haber sido informado(a) sobre la situacion detectada en el seguimiento escolar relacionada con:\n\n"
+        f"{marcas['Inasistencias frecuentes']} Inasistencias frecuentes\n"
+        f"{marcas['Retardos reiterados']} Retardos reiterados\n"
+        f"{marcas['Incidencia de convivencia / conducta']} Incidencia de convivencia / conducta\n"
+        f"{marcas['Situación de salud o seguimiento especial']} Situacion de salud o seguimiento especial\n\n"
+        f"Motivo de generacion automatica: {motivo_generacion}\n\n"
+        "Compromisos de la familia / tutor(a):\n"
+        "1. Favorecer la puntualidad y asistencia regular del alumno/a, notificando oportunamente a la escuela cuando existan motivos de salud, traslado u otra eventualidad.\n"
+        "2. Dar seguimiento en casa a las indicaciones, tareas o apoyos acordados con el docente para que el alumno/a no pierda continuidad en sus clases.\n"
+        "3. Mantener comunicacion respetuosa y constante con el docente y, en su caso, con la direccion escolar.\n\n"
+        "Compromisos de la escuela / seguimiento:\n"
+        "1. Registrar y dar seguimiento oportuno a la asistencia y evolucion del alumno/a.\n"
+        "2. Orientar a la familia sobre las medidas de apoyo academico o de atencion escolar que correspondan dentro de las posibilidades institucionales.\n\n"
+        "Leido el presente documento y de comun acuerdo, firmamos de conformidad:\n\n\n"
+        "_________________________________                 _____________________________________\n"
+        "Nombre y firma de madre, padre o tutor/a               Nombre y firma del docente / autoridad escolar\n"
+    )
+    try:
+        with open(ruta, "w", encoding="utf-8") as f:
+            f.write(contenido)
+    except Exception as e:
+        messagebox.showerror("Carta", f"No se pudo guardar la carta:\n{e}")
+        return None
+
+    id_carta = ejecutar_sql(
+        "INSERT INTO cartas_compromiso (id_alumno, id_reporte, motivo_generacion, motivo_marcado, fecha_generacion, ruta_archivo) "
+        "VALUES (%s,%s,%s,%s,%s,%s)",
+        (id_alumno, id_reporte, motivo_generacion, motivo_marcado, hoy, ruta)
+    )
+    return id_carta
+
+def verificar_y_generar_carta(id_alumno, id_reporte, nivel):
+    """Regla: 1 Grave = carta. 3 Leves/Medias acumuladas = carta. Se llama al guardar un reporte."""
+    nivel_limpio = str(nivel).strip().lower()
+    if "grave" in nivel_limpio:
+        return generar_carta_compromiso(id_alumno, id_reporte, "1 incidencia Grave", "Incidencia de convivencia / conducta")
+
+    # Contar Leves + Medias de ese alumno (sin contar la actual dos veces, ya está guardada)
+    conteo = ejecutar_sql(
+        "SELECT COUNT(*) AS total FROM reportes WHERE id_alumno=%s AND LOWER(nivel) IN ('leve','medio')",
+        (id_alumno,), True
+    )
+    total = int(conteo[0]["total"]) if conteo else 0
+    # Genera solo cuando llega a 3, 6, 9... para no repetir carta en cada reporte 4, 5, etc.
+    if total > 0 and total % 3 == 0:
+        return generar_carta_compromiso(id_alumno, id_reporte, f"{total} incidencias Leves/Medias acumuladas", "Incidencia de convivencia / conducta")
+    return None
+
+def abrir_carta_compromiso(id_carta):
+    """Abre la carta para imprimirla (Bloc de notas / navegador)."""
+    filas = ejecutar_sql("SELECT ruta_archivo FROM cartas_compromiso WHERE id_carta=%s", (id_carta,), True)
+    if not filas or not filas[0]["ruta_archivo"] or not os.path.exists(filas[0]["ruta_archivo"]):
+        messagebox.showwarning("Carta", "No se encontro el archivo de la carta.")
+        return
+    import webbrowser
+    webbrowser.open(filas[0]["ruta_archivo"])
+
 def crear_tarjeta_reporte(parent, r):
     """Una tarjeta bonita por reporte, con sus 3 botones en la misma tarjeta."""
     id_reporte = int(r['id_reporte'])
@@ -2469,6 +2569,10 @@ def crear_tarjeta_reporte(parent, r):
 
     btn("📝  Seguimiento", "#0B7AEA", lambda: abrir_seguimiento_por_id(id_reporte))
     btn("🗑️  Eliminar", "#DC3545", lambda: eliminar_reporte_por_id(id_reporte))
+         # Si ya tiene carta, mostrar boton para imprimirla
+    carta = ejecutar_sql("SELECT id_carta FROM cartas_compromiso WHERE id_reporte=%s ORDER BY id_carta DESC LIMIT 1", (id_reporte,), True)
+    if carta:
+        btn("📄  Carta Compromiso", "#6A1B9A", lambda: abrir_carta_compromiso(carta[0]["id_carta"]))
 
 def archivar_reporte_por_id(id_reporte):
     filas = ejecutar_sql(
