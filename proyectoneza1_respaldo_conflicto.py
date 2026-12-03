@@ -146,6 +146,11 @@ def crear_burbuja_roja(parent, texto, comando):
     burbuja.bind("<Button-1>", lambda e: comando())
     return burbuja
 
+    # ===== BOTON VOLVER ABAJO =====
+    abajo = tk.Frame(parent, bg=COLOR_FONDO)
+    abajo.pack(fill="x", pady=(12, 0))
+    tk.Button(abajo, text="← Volver", bg="#0B7AEA", fg="white", font=(FUENTE_TEXTO, 10, "bold"), relief="flat", padx=12, pady=8, cursor="hand2", command=volver_menu_principal).pack(side="left")
+
 ARCHIVO_RUTA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ruta_evidencias.json")
 
 def cargar_ruta_evidencias():
@@ -2743,6 +2748,11 @@ def vista_importar_reportes_grupo():
              fg="white", font=(FUENTE_TITULO, 22, "bold")).pack(anchor="w", pady=(0, 10))
     top = tk.Frame(parent, bg="#FFFFFF", padx=16, pady=12)
     top.pack(fill="x", pady=(0, 12))
+
+    # ===== BOTON VOLVER ABAJO =====
+    abajo = tk.Frame(parent, bg=COLOR_FONDO)
+    abajo.pack(fill="x", pady=(12, 0))
+    tk.Button(abajo, text="← Volver", bg="#0B7AEA", fg="white", font=(FUENTE_TEXTO, 10, "bold"), relief="flat", padx=12, pady=8, cursor="hand2", command=volver_menu_principal).pack(side="left")
     tk.Label(top, text="Archivo .txt o .pdf con una línea por reporte:",
              bg="#FFFFFF", fg="#6B7A8F", font=(FUENTE_TEXTO, 9)).pack(anchor="w")
     tk.Label(top, text="1 | 2026-11-29 | Leve | No entregó tarea",
@@ -2859,6 +2869,11 @@ def vista_reporte_un_alumno():
              fg="white", font=(FUENTE_TITULO, 22, "bold")).pack(anchor="w", pady=(0, 10))
     top = tk.Frame(parent, bg="#FFFFFF", padx=16, pady=12)
     top.pack(fill="x", pady=(0, 12))
+
+    # ===== BOTON VOLVER ABAJO =====
+    abajo = tk.Frame(parent, bg=COLOR_FONDO)
+    abajo.pack(fill="x", pady=(12, 0))
+    tk.Button(abajo, text="← Volver", bg="#0B7AEA", fg="white", font=(FUENTE_TEXTO, 10, "bold"), relief="flat", padx=12, pady=8, cursor="hand2", command=volver_menu_principal).pack(side="left")
 
     filas_grupos = ejecutar_sql("SELECT Id_grupo, Nombre FROM grupos ORDER BY Nombre", obtener=True)
     grupo_var = tk.StringVar(value=filas_grupos[0]["Nombre"] if filas_grupos else "")
