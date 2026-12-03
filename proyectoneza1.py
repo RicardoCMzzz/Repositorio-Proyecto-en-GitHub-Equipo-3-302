@@ -4194,6 +4194,29 @@ def refrescar_tabla_notificaciones_sin_reconstruir():
         if iid not in ids:
             tabla_notificaciones_actual.delete(iid)
 
+def navegar_desde_notificacion(fila):
+    """Lleva al Director a la pestaña que corresponde a la notificación."""
+    global grupo_actual
+    tipo = str(fila.get("tipo") or "").lower()
+    titulo = str(fila.get("titulo") or "").lower()
+
+    # Si la notificación es de un grupo, dejar ese grupo seleccionado
+    if fila.get("grupo") and fila.get("grupo") != "—":
+        grupo_actual = fila["grupo"]
+
+    if "justificante" in tipo or "justificante" in titulo:
+        mostrar_director("Justificantes")
+    elif "incidencia" in tipo or "reporte" in tipo or "conducta" in tipo or "calificaci" in titulo:
+        # Calificación baja y Conducta se revisan en Reportes
+        mostrar_director("Reportes e incidencias")
+    elif "asistencia" in tipo or "ausencia" in tipo or "retardo" in tipo or "falta" in tipo:
+        # Asistencia / Faltas se ven en Alumnos
+        mostrar_director("Alumnos")
+    elif "carta" in tipo or "carta" in titulo:
+        mostrar_director("Reportes e incidencias")
+    else:
+        # Por defecto, a Inicio
+        mostrar_director("Inicio")
 
 def vista_notificaciones_director():
     """Centro de notificaciones para el Director."""
@@ -4227,7 +4250,7 @@ def vista_notificaciones_director():
     tabla_notificaciones_actual = tabla
 
     detalle = tk.Label(
-        parent, text="Selecciona una notificación para consultar su descripción.",
+        parent, text="Selecciona una notificación para ver su descripción. Doble click para ir a su ventana",
         bg=COLOR_PANEL, fg=COLOR_TEXTO, justify="left",
         anchor="w", wraplength=900, padx=12, pady=10
     )
@@ -4255,6 +4278,18 @@ def vista_notificaciones_director():
                 return
 
     tabla.bind("<<TreeviewSelect>>", mostrar_detalle)
+
+    def ir_al_origen(_evento=None):
+        seleccion = tabla.selection()
+        if not seleccion:
+            return
+        # Buscar la fila completa (con tipo y grupo) para saber a dónde ir
+        for fila in consultar_notificaciones():
+            if str(fila["id_notificacion"]) == seleccion[0]:
+                navegar_desde_notificacion(fila)
+                return
+
+    tabla.bind("<Double-1>", ir_al_origen)
 
     def marcar_seleccionada():
         seleccion = tabla.selection()
