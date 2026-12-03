@@ -149,14 +149,18 @@ PALETAS_TEMA = {
         "azul_oscuro": "#071522", "dorado": "#B8D8F0", "texto": "#E7EEF6",
         "suave": "#A7B6C7", "verde": "#2E7D32", "rojo": "#B71C1C",
         "amarillo": "#DCEAF5", "borde": "#31465D", "tabla_par": "#1B3045",
-        "campo": "#0F2032"
+        "campo": "#0F2032", "banner": "#203A54",
+        "tarjeta_inicio": "#1B3045", "tarjeta_inicio_titulo": "#B8C9DA",
+        "tarjeta_inicio_valor": "#E7EEF6", "tarjeta_inicio_borde": "#3A5875"
     },
     "claro": {
         "fondo": "#EEF3F8", "panel": "#FFFFFF", "azul": "#171C5D",
-        "azul_oscuro": "#10243A", "dorado": "#B8D8F0", "texto": "#203449",
+        "azul_oscuro": "#10243A", "dorado": "#42617F", "texto": "#203449",
         "suave": "#667085", "verde": "#2E7D32", "rojo": "#B71C1C",
-        "amarillo": "#DCEAF5", "borde": "#D5DFEA", "tabla_par": "#EAF1F8",
-        "campo": "#FFFFFF"
+        "amarillo": "#E8EEF5", "borde": "#D5DFEA", "tabla_par": "#EEF3F8",
+        "campo": "#F8FAFC", "banner": "#E8EFF7",
+        "tarjeta_inicio": "#C8DCEF", "tarjeta_inicio_titulo": "#38536F",
+        "tarjeta_inicio_valor": "#102E4F", "tarjeta_inicio_borde": "#91ABC5"
     }
 }
 ARCHIVO_PREFERENCIA_TEMA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "preferencia_tema.json")
@@ -176,7 +180,9 @@ def cargar_preferencia_tema():
 def aplicar_paleta_tema():
     global COLOR_FONDO, COLOR_PANEL, COLOR_AZUL, COLOR_AZUL_OSCURO
     global COLOR_DORADO, COLOR_TEXTO, COLOR_SUAVE, COLOR_VERDE, COLOR_ROJO
-    global COLOR_AMARILLO, COLOR_BORDE, COLOR_TABLA_PAR, COLOR_CAMPO
+    global COLOR_AMARILLO, COLOR_BORDE, COLOR_TABLA_PAR, COLOR_CAMPO, COLOR_BANNER
+    global COLOR_TARJETA_INICIO, COLOR_TARJETA_INICIO_TITULO
+    global COLOR_TARJETA_INICIO_VALOR, COLOR_TARJETA_INICIO_BORDE
     paleta = PALETAS_TEMA["oscuro" if MODO_OSCURO else "claro"]
     COLOR_FONDO = paleta["fondo"]
     COLOR_PANEL = paleta["panel"]
@@ -191,6 +197,11 @@ def aplicar_paleta_tema():
     COLOR_BORDE = paleta["borde"]
     COLOR_TABLA_PAR = paleta["tabla_par"]
     COLOR_CAMPO = paleta["campo"]
+    COLOR_BANNER = paleta["banner"]
+    COLOR_TARJETA_INICIO = paleta["tarjeta_inicio"]
+    COLOR_TARJETA_INICIO_TITULO = paleta["tarjeta_inicio_titulo"]
+    COLOR_TARJETA_INICIO_VALOR = paleta["tarjeta_inicio_valor"]
+    COLOR_TARJETA_INICIO_BORDE = paleta["tarjeta_inicio_borde"]
 
 
 cargar_preferencia_tema()
@@ -222,29 +233,143 @@ def alternar_tema():
 
 
 def aplicar_tema_widgets(parent):
-    """Ajusta colores fijos de vistas antiguas al tema seleccionado."""
-    fondos_claros = {"white", "#fff", "#ffffff", "#f2f4f7", "#eef3f8", "#eaf1f8", "#f8fafc"}
-    textos_oscuros = {"#203449", "#0b2a4a", "#667085", "#6b7a8f"}
-    for widget in parent.winfo_children():
+    """Aplica la paleta activa a widgets clásicos y corrige texto sin contraste."""
+    clases_texto = ("Label", "Message", "Radiobutton", "Checkbutton", "Button", "Menubutton")
+
+    fondos_claros_a_tema = {
+        "white": COLOR_PANEL,
+        "#fff": COLOR_PANEL,
+        "#ffffff": COLOR_PANEL,
+        "#f8fafc": COLOR_CAMPO,
+        "#f2f4f7": COLOR_CAMPO,
+        "#eef3f8": COLOR_FONDO,
+        "#eaf1f8": COLOR_BANNER,
+        "#e8eff7": COLOR_BANNER,
+    }
+    fondos_oscuros_a_tema = {
+        "#0b1726": COLOR_FONDO,
+        "#14263a": COLOR_PANEL,
+        "#10243a": COLOR_AZUL_OSCURO,
+        "#071522": COLOR_AZUL_OSCURO,
+        "#0b2a4a": COLOR_AZUL_OSCURO,
+        "#1b3045": COLOR_BANNER,
+        "#0f2032": COLOR_CAMPO,
+    }
+
+    def luminancia(widget, color):
         try:
-            fondo_original = str(widget.cget("bg")).lower()
-            if MODO_OSCURO and fondo_original in fondos_claros:
-                nuevo_fondo = "#1B3045" if fondo_original in ("#f2f4f7", "#eaf1f8") else COLOR_PANEL
-                widget.configure(bg=nuevo_fondo)
-                try:
-                    if str(widget.cget("fg")).lower() == "white":
-                        widget.configure(fg=COLOR_TEXTO)
-                except tk.TclError:
-                    pass
+            rojo, verde, azul = widget.winfo_rgb(color)
+            canales = [rojo / 65535, verde / 65535, azul / 65535]
+            canales = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in canales]
+            return 0.2126 * canales[0] + 0.7152 * canales[1] + 0.0722 * canales[2]
+        except (tk.TclError, TypeError, ValueError):
+            return 0.5
+
+    def contraste(a, b):
+        alto, bajo = max(a, b), min(a, b)
+        return (alto + 0.05) / (bajo + 0.05)
+
+    def mejor_color_texto(widget, fondo):
+        brillo_fondo = luminancia(widget, fondo)
+        candidatos = (COLOR_TEXTO, "#FFFFFF", "#10243A")
+        return max(candidatos, key=lambda color: contraste(brillo_fondo, luminancia(widget, color)))
+
+    try:
+        estilo = ttk.Style()
+        estilo.configure(
+            "TCombobox", fieldbackground=COLOR_CAMPO, background=COLOR_PANEL,
+            foreground=COLOR_TEXTO, arrowcolor=COLOR_TEXTO
+        )
+        estilo.map(
+            "TCombobox",
+            fieldbackground=[("readonly", COLOR_CAMPO), ("!disabled", COLOR_CAMPO)],
+            foreground=[("readonly", COLOR_TEXTO), ("!disabled", COLOR_TEXTO)],
+            selectbackground=[("readonly", COLOR_AZUL_OSCURO)],
+            selectforeground=[("readonly", "#FFFFFF")]
+        )
+        estilo.configure(
+            "Treeview", background=COLOR_PANEL, fieldbackground=COLOR_PANEL,
+            foreground=COLOR_TEXTO, bordercolor=COLOR_BORDE,
+            rowheight=29
+        )
+        estilo.configure(
+            "Treeview.Heading", background=COLOR_AZUL_OSCURO,
+            foreground="#FFFFFF", relief="flat"
+        )
+        estilo.map(
+            "Treeview", background=[("selected", COLOR_AZUL)],
+            foreground=[("selected", mejor_color_texto(parent, COLOR_AZUL))]
+        )
+    except tk.TclError:
+        pass
+
+    def recorrer(contenedor):
+        try:
+            hijos = contenedor.winfo_children()
+        except tk.TclError:
+            return
+
+        for widget in hijos:
             try:
-                frente = str(widget.cget("fg")).lower()
-                if MODO_OSCURO and frente in textos_oscuros:
-                    widget.configure(fg=COLOR_SUAVE if frente in ("#667085", "#6b7a8f") else COLOR_TEXTO)
+                clase = widget.winfo_class()
+                try:
+                    fondo = str(widget.cget("bg")).lower()
+                except tk.TclError:
+                    fondo = ""
+
+                # Sustituye colores fijos heredados por el equivalente del tema.
+                mapa = fondos_claros_a_tema if MODO_OSCURO else fondos_oscuros_a_tema
+                if fondo in mapa:
+                    widget.configure(bg=mapa[fondo])
+                    fondo = str(mapa[fondo]).lower()
+
+                if clase in ("Entry", "Text", "Spinbox"):
+                    widget.configure(
+                        bg=COLOR_CAMPO, fg=COLOR_TEXTO,
+                        insertbackground=COLOR_TEXTO,
+                        highlightbackground=COLOR_BORDE,
+                        highlightcolor=COLOR_AZUL
+                    )
+                elif clase == "Listbox":
+                    widget.configure(
+                        bg=COLOR_CAMPO, fg=COLOR_TEXTO,
+                        highlightbackground=COLOR_BORDE,
+                        highlightcolor=COLOR_AZUL,
+                        selectbackground=COLOR_AZUL_OSCURO,
+                        selectforeground="#FFFFFF"
+                    )
+                elif clase in clases_texto:
+                    # Recalcula el contraste según el fondo real del propio widget.
+                    try:
+                        frente = str(widget.cget("fg"))
+                        brillo_fondo = luminancia(widget, fondo or COLOR_FONDO)
+                        brillo_frente = luminancia(widget, frente)
+                        if contraste(brillo_fondo, brillo_frente) < 4.5:
+                            widget.configure(fg=mejor_color_texto(widget, fondo or COLOR_FONDO))
+                    except tk.TclError:
+                        pass
+
+                # Controles de texto y botones deben tener estados activos legibles.
+                if clase in ("Radiobutton", "Checkbutton"):
+                    try:
+                        widget.configure(selectcolor=COLOR_PANEL, activebackground=COLOR_BANNER)
+                    except tk.TclError:
+                        pass
+                if clase == "Canvas":
+                    try:
+                        canvas_bg = str(widget.cget("bg")).lower()
+                        if canvas_bg in fondos_claros_a_tema or canvas_bg in fondos_oscuros_a_tema:
+                            mapa_canvas = fondos_claros_a_tema if MODO_OSCURO else fondos_oscuros_a_tema
+                            widget.configure(bg=mapa_canvas[canvas_bg])
+                    except tk.TclError:
+                        pass
+
             except tk.TclError:
                 pass
-        except tk.TclError:
-            pass
-        aplicar_tema_widgets(widget)
+            recorrer(widget)
+
+    recorrer(parent)
+
 
 def crear_burbuja_roja(parent, texto, comando):
     burbuja = tk.Canvas(parent, width=150, height=38, bg=COLOR_AZUL_OSCURO, highlightthickness=0, cursor="hand2")
@@ -756,6 +881,7 @@ def mostrar_registro():
     tk.Label(contenedor, text="SAT NEZA HQX  •  CONTROL ESCOLAR",
              font=(FUENTE_TEXTO, 10, "bold"), fg=COLOR_DORADO,
              bg=COLOR_FONDO).pack(pady=12)
+    aplicar_tema_widgets(ventana)
 
 
 def contar_estado(alumno, estado):
@@ -1399,6 +1525,24 @@ def preparar_esquema_complementario():
         if not cursor.fetchone():
             cursor.execute("ALTER TABLE justificantes ADD COLUMN Ruta_evidencia VARCHAR(255) NULL")
 
+        # Evidencia fotográfica almacenada en MySQL para que Dirección pueda verla
+        # incluso cuando el docente y el Director usan computadoras diferentes.
+        columnas_evidencia = (
+            ("evidencia_blob", "LONGBLOB NULL"),
+            ("nombre_evidencia", "VARCHAR(255) NULL"),
+            ("tipo_evidencia", "VARCHAR(80) NULL")
+        )
+        for nombre_columna, definicion in columnas_evidencia:
+            cursor.execute(
+                "SELECT COLUMN_NAME FROM information_schema.columns "
+                "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='justificantes' AND COLUMN_NAME=%s",
+                (nombre_columna,)
+            )
+            if not cursor.fetchone():
+                cursor.execute(
+                    f"ALTER TABLE justificantes ADD COLUMN {nombre_columna} {definicion}"
+                )
+
         # Centro de notificaciones: conserva avisos enviados por cualquier docente.
         # Se crea automáticamente y no elimina ni modifica las 11 tablas existentes.
         cursor.execute("""
@@ -1788,37 +1932,123 @@ def guardar_asistencia_seleccionada(estado):
         recargar_vista_actual()
         messagebox.showinfo("Asistencia guardada", f"{alumno['nombre']}: {estado.lower()} registrado para {date.today()}.")
 
+def seleccionar_foto_justificante(parent, etiqueta, referencia):
+    """Selecciona una foto válida: JPG/PNG/WEBP, hasta 5 MB y tamaño razonable."""
+    ruta = filedialog.askopenfilename(
+        parent=parent,
+        title="Seleccionar fotografía del justificante",
+        filetypes=[("Fotografías JPG, PNG o WEBP", "*.jpg *.jpeg *.png *.webp")]
+    )
+    if not ruta:
+        return
+
+    extension = os.path.splitext(ruta)[1].lower()
+    tipos = {
+        ".jpg": ("JPEG", "image/jpeg"),
+        ".jpeg": ("JPEG", "image/jpeg"),
+        ".png": ("PNG", "image/png"),
+        ".webp": ("WEBP", "image/webp")
+    }
+    if extension not in tipos:
+        messagebox.showwarning(
+            "Formato no permitido",
+            "Solo se permiten fotografías JPG, JPEG, PNG o WEBP.",
+            parent=parent
+        )
+        return
+
+    try:
+        tamanio = os.path.getsize(ruta)
+        if tamanio <= 0:
+            raise ValueError("El archivo está vacío.")
+        if tamanio > 5 * 1024 * 1024:
+            messagebox.showwarning(
+                "Foto demasiado grande",
+                "La fotografía no debe superar los 5 MB.",
+                parent=parent
+            )
+            return
+        with open(ruta, "rb") as archivo:
+            contenido = archivo.read()
+
+        formato_esperado, tipo_mime = tipos[extension]
+        # Comprueba la firma real del archivo, no solamente su extensión.
+        firma_valida = (
+            (formato_esperado == "JPEG" and contenido.startswith(b"\xff\xd8\xff")) or
+            (formato_esperado == "PNG" and contenido.startswith(b"\x89PNG\r\n\x1a\n")) or
+            (formato_esperado == "WEBP" and contenido.startswith(b"RIFF") and contenido[8:12] == b"WEBP")
+        )
+        if not firma_valida:
+            messagebox.showwarning(
+                "Archivo no válido",
+                "El contenido del archivo no coincide con el formato de imagen seleccionado.",
+                parent=parent
+            )
+            return
+
+        # Pillow valida que sea una imagen legible y evita imágenes diminutas o enormes.
+        try:
+            from io import BytesIO
+            from PIL import Image
+            with Image.open(BytesIO(contenido)) as imagen:
+                if imagen.format not in ("JPEG", "PNG", "WEBP"):
+                    raise ValueError("El archivo no es una fotografía compatible.")
+                ancho, alto = imagen.size
+                if ancho < 150 or alto < 150:
+                    raise ValueError("La fotografía debe medir al menos 150 x 150 píxeles.")
+                if ancho * alto > 24000000:
+                    raise ValueError("La fotografía no puede superar los 24 megapíxeles.")
+                imagen.verify()
+        except ImportError:
+            messagebox.showerror(
+                "Falta una librería",
+                "Para validar las fotografías instala Pillow desde la terminal:\n\npip install pillow",
+                parent=parent
+            )
+            return
+
+        nombre_archivo = os.path.basename(ruta)
+        referencia["contenido"] = contenido
+        referencia["nombre"] = nombre_archivo
+        referencia["tipo"] = tipo_mime
+        etiqueta.config(
+            text=f"📷 {nombre_archivo}  ·  {tamanio / 1024 / 1024:.2f} MB",
+            fg=COLOR_VERDE
+        )
+    except Exception as error:
+        messagebox.showerror("Fotografía", f"No se pudo leer la imagen:\n{error}", parent=parent)
+
+
 def abrir_formulario_justificante(alumno=None):
     if alumno is None:
         alumno = seleccionar_alumno_tabla()
     if not alumno:
         return
 
-    # ===== VENTANA BONITA, MISMA TABLA =====
     ventana_form = tk.Toplevel(ventana)
     ventana_form.title("Justificante")
-    ventana_form.geometry("520x380")
+    ventana_form.geometry("560x520")
+    ventana_form.minsize(500, 470)
     ventana_form.configure(bg=COLOR_PANEL)
     ventana_form.transient(ventana)
     ventana_form.grab_set()
 
-    # Encabezado azul como tu sistema
     header = tk.Frame(ventana_form, bg=COLOR_AZUL_OSCURO, padx=20, pady=14)
     header.pack(fill="x")
-    tk.Label(header, text="SAT NEZA HQX  •  JUSTIFICANTE", bg=COLOR_AZUL_OSCURO, fg=COLOR_DORADO,
-             font=(FUENTE_TEXTO, 9, "bold")).pack(anchor="w")
-    tk.Label(header, text="Justificante de inasistencia", bg=COLOR_AZUL_OSCURO, fg="white",
-             font=(FUENTE_TITULO, 17, "bold")).pack(anchor="w", pady=(2, 0))
+    tk.Label(header, text="SAT NEZA HQX  •  JUSTIFICANTE", bg=COLOR_AZUL_OSCURO,
+             fg=COLOR_DORADO, font=(FUENTE_TEXTO, 9, "bold")).pack(anchor="w")
+    tk.Label(header, text="Justificante de inasistencia", bg=COLOR_AZUL_OSCURO,
+             fg="white", font=(FUENTE_TITULO, 17, "bold")).pack(anchor="w", pady=(2, 0))
 
     cuerpo = tk.Frame(ventana_form, bg=COLOR_PANEL, padx=25, pady=15)
     cuerpo.pack(fill="both", expand=True)
 
-    tk.Label(cuerpo, text=f"Alumno: {alumno['nombre']}", bg=COLOR_PANEL, fg=COLOR_AZUL,
-             font=(FUENTE_TEXTO, 12, "bold")).pack(anchor="w")
-    tk.Label(cuerpo, text=f"Grupo: {grupo_docente_nombre or grupo_actual}  •  No. lista: {alumno.get('numero_lista') or '—'}",
+    tk.Label(cuerpo, text=f"Alumno: {alumno['nombre']}", bg=COLOR_PANEL,
+             fg=COLOR_AZUL, font=(FUENTE_TEXTO, 12, "bold")).pack(anchor="w")
+    tk.Label(cuerpo,
+             text=f"Grupo: {grupo_docente_nombre or grupo_actual}  •  No. lista: {alumno.get('numero_lista') or '—'}",
              bg=COLOR_PANEL, fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 10)).pack(anchor="w", pady=(2, 12))
 
-    # Fecha - solo usa la columna Fecha de tu tabla
     tk.Label(cuerpo, text="Fecha de la inasistencia:", bg=COLOR_PANEL, fg=COLOR_TEXTO,
              font=(FUENTE_TEXTO, 11, "bold")).pack(anchor="w")
     fila_fecha = tk.Frame(cuerpo, bg=COLOR_PANEL)
@@ -1827,50 +2057,39 @@ def abrir_formulario_justificante(alumno=None):
     c_dia = ttk.Combobox(fila_fecha, values=[str(i) for i in range(1, 32)], width=5, state="readonly")
     c_dia.pack(side="left")
     c_dia.set(str(hoy.day))
-    tk.Label(fila_fecha, text=" / ", bg=COLOR_PANEL, font=(FUENTE_TEXTO, 12, "bold")).pack(side="left")
-    meses = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"]
+    tk.Label(fila_fecha, text=" / ", bg=COLOR_PANEL, fg=COLOR_TEXTO,
+             font=(FUENTE_TEXTO, 12, "bold")).pack(side="left")
+    meses = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto",
+             "Septiembre", "Octubre", "Noviembre", "Diciembre"]
     c_mes = ttk.Combobox(fila_fecha, values=meses, width=13, state="readonly")
     c_mes.pack(side="left")
-    c_mes.set(meses[hoy.month-1])
-    tk.Label(fila_fecha, text=" / ", bg=COLOR_PANEL, font=(FUENTE_TEXTO, 12, "bold")).pack(side="left")
+    c_mes.set(meses[hoy.month - 1])
+    tk.Label(fila_fecha, text=" / ", bg=COLOR_PANEL, fg=COLOR_TEXTO,
+             font=(FUENTE_TEXTO, 12, "bold")).pack(side="left")
     c_anio = ttk.Combobox(fila_fecha, values=[str(i) for i in range(2024, 2031)], width=7, state="readonly")
     c_anio.pack(side="left")
     c_anio.set(str(hoy.year))
 
-    # Motivo - solo usa la columna Motivo de tu tabla
     tk.Label(cuerpo, text="Motivo de la inasistencia:", bg=COLOR_PANEL, fg=COLOR_TEXTO,
              font=(FUENTE_TEXTO, 11, "bold")).pack(anchor="w")
-    txt_motivo = tk.Text(cuerpo, height=4, font=(FUENTE_TEXTO, 11), bg="white", relief="solid", bd=1)
-    txt_motivo.pack(fill="x", pady=(4, 5))
+    txt_motivo = tk.Text(cuerpo, height=4, font=(FUENTE_TEXTO, 11),
+                         bg=COLOR_CAMPO, fg=COLOR_TEXTO, insertbackground=COLOR_TEXTO,
+                         relief="solid", bd=1)
+    txt_motivo.pack(fill="x", pady=(4, 8))
     txt_motivo.focus_set()
 
-    # ===== BOTÓN SUBIR EVIDENCIA - AQUÍ VA =====
-    ruta_evidencia_var = {"ruta": ""}
-    lbl_evidencia = tk.Label(cuerpo, text="Sin evidencia adjunta.", bg=COLOR_PANEL, fg=COLOR_SUAVE,
-                             font=(FUENTE_TEXTO, 9, "italic"))
-    lbl_evidencia.pack(anchor="w", pady=(2, 0))
-
-    def subir_evidencia():
-        ruta = filedialog.askopenfilename(
-            title="Seleccionar evidencia",
-            filetypes=[("Imágenes y PDF", "*.png *.jpg *.jpeg *.pdf"), ("Todos", "*.*")]
-        )
-        if not ruta:
-            return
-        os.makedirs(CARPETA_EVIDENCIAS, exist_ok=True)
-        nombre_archivo = f"{alumno['nombre'].replace(' ', '_')}_{date.today()}_{os.path.basename(ruta)}"
-        destino = os.path.join(CARPETA_EVIDENCIAS, nombre_archivo)
-        try:
-            import shutil
-            shutil.copy(ruta, destino)
-            ruta_evidencia_var["ruta"] = destino
-            lbl_evidencia.config(text=f"📎 Evidencia: {nombre_archivo}", fg=COLOR_VERDE)
-        except Exception as e:
-            messagebox.showerror("Evidencia", f"No se pudo copiar:\n{e}", parent=ventana_form)
-
-    tk.Label(cuerpo, text="Evidencia (receta, foto, PDF) para hacer válido el justificante:",
-             bg=COLOR_PANEL, fg=COLOR_TEXTO, font=(FUENTE_TEXTO, 11, "bold")).pack(anchor="w", pady=(10, 0))
-    crear_boton(cuerpo, "📎  Subir evidencia", subir_evidencia, COLOR_AZUL).pack(anchor="w", pady=(4, 0))
+    foto = {"contenido": None, "nombre": None, "tipo": None}
+    lbl_foto = tk.Label(cuerpo, text="Sin fotografía adjunta (opcional).", bg=COLOR_PANEL,
+                        fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 9, "italic"), wraplength=460)
+    lbl_foto.pack(anchor="w", pady=(2, 0))
+    tk.Label(
+        cuerpo,
+        text="Fotografía opcional: JPG, PNG o WEBP · máximo 5 MB · mínimo 150 × 150 px · hasta 24 MP.",
+        bg=COLOR_PANEL, fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 9), wraplength=470, justify="left"
+    ).pack(anchor="w", pady=(5, 2))
+    crear_boton(
+        cuerpo, "📎  Adjuntar fotografía", lambda: seleccionar_foto_justificante(ventana_form, lbl_foto, foto), COLOR_AZUL
+    ).pack(anchor="w", pady=(3, 6))
 
     def guardar():
         motivo = txt_motivo.get("1.0", "end").strip()
@@ -1883,39 +2102,38 @@ def abrir_formulario_justificante(alumno=None):
         except Exception:
             messagebox.showwarning("Fecha", "Revisa la fecha.", parent=ventana_form)
             return
-        # MISMO INSERT DE TU TABLA ORIGINAL
+
         guardado = ejecutar_sql(
-            "INSERT INTO justificantes (id_alumno, fecha, motivo, Ruta_evidencia) VALUES (%s,%s,%s,%s)",
-            (alumno["id_alumno"], fecha, motivo, ruta_evidencia_var["ruta"] or None)
+            "INSERT INTO justificantes "
+            "(id_alumno, fecha, motivo, Ruta_evidencia, evidencia_blob, nombre_evidencia, tipo_evidencia) "
+            "VALUES (%s,%s,%s,NULL,%s,%s,%s)",
+            (alumno["id_alumno"], fecha, motivo, foto["contenido"], foto["nombre"], foto["tipo"])
         )
-        if guardado is not None:
-            notificar_director_desde_docente(
-                "Normal",
-                "Justificante",
-                f"Justificante recibido · {alumno['nombre']}",
-                f"Se registró un justificante para {alumno['nombre']} con fecha {fecha}. Motivo: {motivo}",
-                id_grupo=alumno.get("id_grupo") or grupo_docente_id,
-                id_alumno=alumno["id_alumno"],
-                clave_evento=f"justificante_{guardado}"
-            )
-            ventana_form.destroy()
-            recargar_vista_actual()
-            messagebox.showinfo("Justificante", f"Justificante guardado para {alumno['nombre']}.\nFecha: {fecha}\nMotivo: {motivo}")
+        if guardado is None:
+            return
+
+        texto_foto = f" Fotografía adjunta: {foto['nombre']}." if foto["contenido"] else " Sin fotografía adjunta."
+        notificar_director_desde_docente(
+            "Normal",
+            "Justificante",
+            f"Justificante recibido · {alumno['nombre']}",
+            f"Se registró un justificante para {alumno['nombre']} con fecha {fecha}. Motivo: {motivo}.{texto_foto}",
+            id_grupo=alumno.get("id_grupo") or grupo_docente_id,
+            id_alumno=alumno["id_alumno"],
+            clave_evento=f"justificante_{guardado}"
+        )
+        ventana_form.destroy()
+        recargar_vista_actual()
+        messagebox.showinfo(
+            "Justificante guardado",
+            f"Justificante guardado para {alumno['nombre']}.\nFecha: {fecha}\nLa notificación fue enviada a Dirección."
+        )
 
     fila_btn = tk.Frame(cuerpo, bg=COLOR_PANEL)
     fila_btn.pack(fill="x", pady=(10, 0))
     crear_boton(fila_btn, "✅  Guardar justificante", guardar, COLOR_VERDE).pack(side="left", padx=(0, 8))
     crear_boton(fila_btn, "Cancelar", ventana_form.destroy, COLOR_AZUL_OSCURO).pack(side="left")
-    if not motivo or not motivo.strip():
-        return
-    guardado = ejecutar_sql(
-        "INSERT INTO justificantes (id_alumno, fecha, motivo) VALUES (%s,%s,%s)",
-        (alumno["id_alumno"], date.today(), motivo.strip())
-    )
-    if guardado is not None:
-        recargar_vista_actual()
-        messagebox.showinfo("Justificante", "El justificante se guardó correctamente.")
-
+    aplicar_tema_widgets(ventana_form)
 
 def abrir_formulario_incidencia(alumno=None):
     if alumno is None:
@@ -1979,6 +2197,7 @@ def abrir_formulario_incidencia(alumno=None):
     fila_botones.pack(pady=12)
     crear_boton(fila_botones, "Guardar", guardar, COLOR_VERDE).pack(side="left", padx=5)
     crear_boton(fila_botones, "Cancelar", ventana_form.destroy, COLOR_AZUL_OSCURO).pack(side="left", padx=5)
+    aplicar_tema_widgets(ventana_form)
 
 
 def agregar_alumno():
@@ -2104,6 +2323,7 @@ def agregar_alumno():
     botones.pack(pady=10)
     crear_boton(botones, "Guardar alumno", guardar, COLOR_VERDE).pack(side="left", padx=5)
     crear_boton(botones, "Cancelar", formulario.destroy, COLOR_AZUL_OSCURO).pack(side="left", padx=5)
+    aplicar_tema_widgets(formulario)
 
 
 
@@ -2190,10 +2410,10 @@ def crear_cuenta_docente():
 
     opciones = (
         ("Inicio", lambda: mostrar_director("Inicio")),
-        ("Alumnos", lambda: mostrar_director("Alumnos")),
-        ("Grupos y docentes", lambda: mostrar_director("Docentes")),
+        ("Alumnos", lambda: navegar_director("Alumnos")),
+        ("Grupos y docentes", lambda: navegar_director("Docentes")),
         ("Reportes e incidencias", lambda: mostrar_director("Reportes")),
-        ("Justificantes", lambda: mostrar_director("Justificantes")),
+        ("Justificantes", lambda: navegar_director("Justificantes")),
         ("Exportar e importar reportes", exportar_reporte),
         ("Cambiar contraseña", mostrar_cambiar_clave_director)
     )
@@ -2494,17 +2714,17 @@ def vista_inicio_director():
 
     def crear_tarjeta(indice, titulo, valor, descripcion, accion=None):
         tarjeta = tk.Frame(
-            tarjetas, bg=COLOR_PANEL, padx=22, pady=17,
-            highlightbackground=COLOR_BORDE, highlightthickness=1,
+            tarjetas, bg=COLOR_TARJETA_INICIO, padx=22, pady=17,
+            highlightbackground=COLOR_TARJETA_INICIO_BORDE, highlightthickness=1,
             width=285, height=125, cursor="hand2" if accion else "arrow"
         )
         tarjeta.grid(row=indice // 2, column=indice % 2, padx=10, pady=9, sticky="nsew")
         tarjeta.grid_propagate(False)
-        tk.Label(tarjeta, text=titulo, bg=COLOR_PANEL, fg=COLOR_SUAVE,
+        tk.Label(tarjeta, text=titulo, bg=COLOR_TARJETA_INICIO, fg=COLOR_TARJETA_INICIO_TITULO,
                  font=(FUENTE_TEXTO, 10, "bold")).pack(anchor="w")
-        tk.Label(tarjeta, text=str(valor), bg=COLOR_PANEL, fg=COLOR_AZUL,
+        tk.Label(tarjeta, text=str(valor), bg=COLOR_TARJETA_INICIO, fg=COLOR_TARJETA_INICIO_VALOR,
                  font=(FUENTE_TITULO, 25, "bold")).pack(anchor="w", pady=(5, 1))
-        tk.Label(tarjeta, text=descripcion, bg=COLOR_PANEL, fg=COLOR_SUAVE,
+        tk.Label(tarjeta, text=descripcion, bg=COLOR_TARJETA_INICIO, fg=COLOR_TARJETA_INICIO_TITULO,
                  font=(FUENTE_TEXTO, 9)).pack(anchor="w")
         if accion:
             tarjeta.bind("<Button-1>", lambda _evento: accion())
@@ -2517,23 +2737,23 @@ def vista_inicio_director():
     crear_tarjeta(2, "Grupos escolares", 6, "Grupos de 1A a 6A")
 
     tarjeta_notificaciones = tk.Frame(
-        tarjetas, bg=COLOR_PANEL, padx=22, pady=17,
-        highlightbackground=COLOR_BORDE, highlightthickness=1,
+        tarjetas, bg=COLOR_TARJETA_INICIO, padx=22, pady=17,
+        highlightbackground=COLOR_TARJETA_INICIO_BORDE, highlightthickness=1,
         width=285, height=125, cursor="hand2"
     )
     tarjeta_notificaciones.grid(row=1, column=1, padx=10, pady=9, sticky="nsew")
     tarjeta_notificaciones.grid_propagate(False)
-    tk.Label(tarjeta_notificaciones, text="Notificaciones", bg=COLOR_PANEL,
-             fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 10, "bold")).pack(anchor="w")
+    tk.Label(tarjeta_notificaciones, text="Notificaciones", bg=COLOR_TARJETA_INICIO,
+             fg=COLOR_TARJETA_INICIO_TITULO, font=(FUENTE_TEXTO, 10, "bold")).pack(anchor="w")
     etiqueta_notificaciones_dashboard = tk.Label(
-        tarjeta_notificaciones, text="0 nuevas", bg=COLOR_PANEL,
-        fg=COLOR_AZUL, font=(FUENTE_TITULO, 25, "bold"), cursor="hand2"
+        tarjeta_notificaciones, text="0 nuevas", bg=COLOR_TARJETA_INICIO,
+        fg=COLOR_TARJETA_INICIO_VALOR, font=(FUENTE_TITULO, 25, "bold"), cursor="hand2"
     )
     etiqueta_notificaciones_dashboard.pack(anchor="w", pady=(5, 1))
-    tk.Label(tarjeta_notificaciones, text="Abrir centro de avisos", bg=COLOR_PANEL,
-             fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 9), cursor="hand2").pack(anchor="w")
+    tk.Label(tarjeta_notificaciones, text="Abrir centro de avisos", bg=COLOR_TARJETA_INICIO,
+             fg=COLOR_TARJETA_INICIO_TITULO, font=(FUENTE_TEXTO, 9), cursor="hand2").pack(anchor="w")
     for widget in tarjeta_notificaciones.winfo_children() + [tarjeta_notificaciones]:
-        widget.bind("<Button-1>", lambda _evento: mostrar_director("Notificaciones"))
+        widget.bind("<Button-1>", lambda _evento: navegar_director("Notificaciones"))
 
     actualizar_boton_notificaciones()
 
@@ -2562,7 +2782,7 @@ def vista_reportes_director():
     entry_ruta.pack(side="left", fill="x", expand=True, padx=(0, 10), ipady=6)
     entry_ruta.insert(0, CARPETA_EVIDENCIAS)
     # Ya no usamos elegir_carpeta_reportes aquí, esa es para reportes
-    btn_carpeta = tk.Button(fila_carpeta, text="Cambiar carpeta", bg="#0B2A4A", fg="white",
+    btn_carpeta = tk.Button(fila_carpeta, text="Cambiar carpeta", bg=COLOR_AZUL_OSCURO, fg="white",
                             font=(FUENTE_TEXTO, 10, "bold"), relief="flat", padx=16, pady=6,
                             cursor="hand2", command=cambiar_carpeta_evidencias)
     btn_carpeta.pack(side="left")
@@ -2572,7 +2792,7 @@ def vista_reportes_director():
     # ===== FILTRO COMO PÍLDORAS =====
     fila_filtro = tk.Frame(parent, bg=COLOR_FONDO)
     fila_filtro.pack(fill="x", pady=(0, 12))
-    tk.Label(fila_filtro, text="Mostrar:", bg=COLOR_FONDO, fg="white",
+    tk.Label(fila_filtro, text="Mostrar:", bg=COLOR_FONDO, fg=COLOR_TEXTO,
              font=(FUENTE_TEXTO, 11, "bold")).pack(side="left", padx=(0, 10))
 
     def cambiar_filtro(nuevo):
@@ -2583,7 +2803,7 @@ def vista_reportes_director():
     for texto, emoji in [("Pendiente", "🟡"), ("Atendido", "🟢"), ("Todos", "📋")]:
         activo = (FILTRO_REPORTES == texto)
         color = "#FFC107" if texto == "Pendiente" else "#28A745" if texto == "Atendido" else "#FFFFFF"
-        bg = "#1E3A5F" if activo else "#0B2A4A"
+        bg = COLOR_AZUL if activo else COLOR_AZUL_OSCURO
         b = tk.Button(fila_filtro, text=f"{emoji}  {texto}", bg=bg, fg=color,
                       font=(FUENTE_TEXTO, 10, "bold"), relief="flat", padx=18, pady=7,
                       cursor="hand2", command=lambda t=texto: cambiar_filtro(t))
@@ -2763,17 +2983,17 @@ def crear_tarjeta_reporte(parent, r):
     card.pack(fill="x", pady=6, padx=2)
 
     # --- Fila 1: Avatar + Nombre + Fecha ---
-    fila1 = tk.Frame(card, bg="white")
+    fila1 = tk.Frame(card, bg=COLOR_PANEL)
     fila1.pack(fill="x")
     avatar = tk.Label(fila1, text=inicial, bg="#0B2A4A", fg="white",
                       font=(FUENTE_TEXTO, 14, "bold"), width=3, height=1, padx=6, pady=4)
     avatar.pack(side="left", padx=(0, 12))
-    info = tk.Frame(fila1, bg="white")
+    info = tk.Frame(fila1, bg=COLOR_PANEL)
     info.pack(side="left", fill="x", expand=True)
-    tk.Label(info, text=alumno, bg="white", fg="#0B2A4A",
+    tk.Label(info, text=alumno, bg=COLOR_PANEL, fg=COLOR_TEXTO,
              font=(FUENTE_TEXTO, 13, "bold")).pack(anchor="w")
     tk.Label(info, text=f"Grupo {r['grupo']}  •  No. lista {r['numero_lista']}  •  {r['fecha']}  •  Por: {r['registrado_por']}",
-             bg="white", fg="#6B7A8F", font=(FUENTE_TEXTO, 9)).pack(anchor="w")
+             bg=COLOR_PANEL, fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 9)).pack(anchor="w")
     # Badge de nivel
     tk.Label(fila1, text=f"  {r['nivel']}  ", bg=bg_nivel, fg=color_nivel,
              font=(FUENTE_TEXTO, 10, "bold"), padx=10, pady=4).pack(side="right")
@@ -2793,7 +3013,7 @@ def crear_tarjeta_reporte(parent, r):
              font=(FUENTE_TEXTO, 9, "italic"), wraplength=700, justify="left").pack(anchor="w", pady=(2, 10))
 
     # --- BOTONES EN LA MISMA TARJETA ---
-    fila_btn = tk.Frame(card, bg="white")
+    fila_btn = tk.Frame(card, bg=COLOR_PANEL)
     fila_btn.pack(fill="x")
 
     def btn(texto, bg, comando):
@@ -2905,7 +3125,8 @@ def abrir_seguimiento_por_id(id_reporte):
         recargar_vista_actual()
     tk.Button(ventana_form, text="Guardar nota", bg="#28A745", fg="white",
               font=(FUENTE_TEXTO, 11, "bold"), relief="flat", padx=20, pady=8,
-              cursor="hand2", command=guardar).pack(pady=10)    
+              cursor="hand2", command=guardar).pack(pady=10)
+    aplicar_tema_widgets(ventana_form)
 
 def dar_de_baja_alumno_seleccionado():
     alumno = seleccionar_alumno_tabla()
@@ -3072,6 +3293,7 @@ def mostrar_preview_importacion(ruta, lineas, titulo, on_confirmar):
         tk.Button(fila, text="🌐  Abrir PDF en navegador", bg="#0B7AEA", fg="white",
                   font=(FUENTE_TEXTO, 10, "bold"), relief="flat", padx=12, pady=8,
                   cursor="hand2", command=lambda: webbrowser.open(ruta)).pack(side="right")
+    aplicar_tema_widgets(ventana_prev)
 
 # ===== NUEVO: IMPORTAR REPORTES POR GRUPO - SOLO TXT O PDF =====
 def vista_importar_reportes_grupo():
@@ -3185,6 +3407,7 @@ def preguntar_tipo_importacion():
     tk.Button(fila, text="Cancelar", bg="#DC3545", fg="white",
               font=(FUENTE_TEXTO, 11, "bold"), relief="flat", padx=18, pady=8,
               cursor="hand2", command=lambda: elegir(None)).pack(side="left", padx=5)
+    aplicar_tema_widgets(ventana_preg)
 
     ventana.wait_window(ventana_preg)
     return resultado["tipo"]
@@ -3400,6 +3623,28 @@ def vista_importar_exportar_archivos():
         lambda: mostrar_director("Un alumno")
     )
 
+def navegar_director(vista):
+    """Evita reconstruir y parpadear la pantalla si ya estamos en esa sección."""
+    if vista == vista_actual and area_contenido is not None:
+        try:
+            if area_contenido.winfo_exists():
+                return
+        except tk.TclError:
+            pass
+    mostrar_director(vista)
+
+
+def navegar_profesor(vista):
+    """Evita reconstruir y parpadear la pantalla si ya estamos en esa sección."""
+    if vista == vista_actual and area_contenido is not None:
+        try:
+            if area_contenido.winfo_exists():
+                return
+        except tk.TclError:
+            pass
+    mostrar_profesor(vista)
+
+
 def mostrar_director(vista="Inicio"):
     global vista_actual, lista_director
     if not es_director_autorizado():
@@ -3408,15 +3653,15 @@ def mostrar_director(vista="Inicio"):
         return
     vista_actual = vista
     opciones = (
-        ("Inicio / Asistencia", lambda: mostrar_director("Inicio")),
+        ("Inicio", lambda: navegar_director("Inicio")),
         ("Alumnos", lambda: mostrar_director("Alumnos")),
         ("Grupos y docentes", lambda: mostrar_director("Docentes")),
-        ("Notificaciones", lambda: mostrar_director("Notificaciones")),
-        ("Reportes e incidencias", lambda: mostrar_director("Reportes e incidencias")),
+        ("Notificaciones", lambda: navegar_director("Notificaciones")),
+        ("Reportes e incidencias", lambda: navegar_director("Reportes e incidencias")),
         ("Justificantes", lambda: mostrar_director("Justificantes")),
         ("Calendario", lambda: mostrar_director("Calendario")),
         ("Cambiar contraseña", mostrar_cambiar_clave_director),
-        ("Importar o exportar archivos", lambda: mostrar_director("Importar o exportar")),
+        ("Importar o exportar archivos", lambda: navegar_director("Importar o exportar")),
     )
     titulos = {
         "Inicio": "Panel general",
@@ -3463,11 +3708,11 @@ def mostrar_profesor(vista="Inicio"):
     grupo_actual = grupo_docente_nombre
     vista_actual = vista
     opciones = (
-        ("Mi grupo", lambda: mostrar_profesor("Inicio")),
-        ("Asistencias", lambda: mostrar_profesor("Asistencias")),
-        ("Justificantes", lambda: mostrar_profesor("Justificantes")),
-        ("Calificaciones", lambda: mostrar_profesor("Calificaciones")),
-        ("Incidencias", lambda: mostrar_profesor("Incidencias"))
+        ("Mi grupo", lambda: navegar_profesor("Inicio")),
+        ("Asistencias", lambda: navegar_profesor("Asistencias")),
+        ("Justificantes", lambda: navegar_profesor("Justificantes")),
+        ("Calificaciones", lambda: navegar_profesor("Calificaciones")),
+        ("Incidencias", lambda: navegar_profesor("Incidencias"))
     )
     titulos = {
         "Inicio": f"Grupo {grupo_docente_nombre} · Lista de alumnos",
@@ -3496,117 +3741,398 @@ def mostrar_profesor(vista="Inicio"):
 FILTRO_JUSTIFICANTES = "Todos"
 
 def vista_justificantes_tabla():
+    """Muestra el formulario y el historial en dos paneles del mismo tamaño."""
     parent = area_contenido
     global FILTRO_JUSTIFICANTES
 
-    # ===== TITULO COMO REPORTES (tu construir_panel ya pone uno, este es el segundo como en tu foto) =====
-    tk.Label(parent, text="Justificantes del grupo", bg=COLOR_FONDO,
-             fg="white", font=(FUENTE_TITULO, 22, "bold")).pack(anchor="w", pady=(0, 10))
+    # Carpeta de archivos: se conserva la configuración que ya utilizaba el sistema.
+    top = tk.Frame(parent, bg=COLOR_PANEL, padx=16, pady=10,
+                   highlightbackground=COLOR_BORDE, highlightthickness=1)
+    top.pack(fill="x", pady=(0, 10))
 
-    # ===== TARJETA SUPERIOR: CARPETA + INFO - IGUAL QUE REPORTES =====
-    top = tk.Frame(parent, bg="#FFFFFF", padx=16, pady=12)
-    top.pack(fill="x", pady=(0, 12))
-    tk.Label(top, text="📁  Carpeta de evidencias", bg="#FFFFFF",
-             fg="#0B2A4A", font=(FUENTE_TEXTO, 11, "bold")).pack(anchor="w")
-    fila_carpeta = tk.Frame(top, bg="#FFFFFF")
-    fila_carpeta.pack(fill="x", pady=(6, 0))
-    entry_ruta = tk.Entry(fila_carpeta, font=(FUENTE_TEXTO, 10), bg="#F2F4F7", relief="flat", width=60)
-    entry_ruta.pack(side="left", fill="x", expand=True, padx=(0, 10), ipady=6)
+    tk.Label(
+        top, text="📁  Carpeta de archivos archivados",
+        bg=COLOR_PANEL, fg=COLOR_TEXTO,
+        font=(FUENTE_TEXTO, 10, "bold")
+    ).pack(anchor="w")
+
+    fila_carpeta = tk.Frame(top, bg=COLOR_PANEL)
+    fila_carpeta.pack(fill="x", pady=(5, 0))
+
+    entry_ruta = tk.Entry(
+        fila_carpeta, font=(FUENTE_TEXTO, 9), bg=COLOR_CAMPO,
+        fg=COLOR_TEXTO, insertbackground=COLOR_TEXTO,
+        relief="flat", width=55
+    )
+    entry_ruta.pack(side="left", fill="x", expand=True, padx=(0, 8), ipady=5)
     entry_ruta.insert(0, CARPETA_REPORTES)
-    btn_carpeta = tk.Button(fila_carpeta, text="Cambiar carpeta", bg="#0B2A4A", fg="white",
-                            font=(FUENTE_TEXTO, 10, "bold"), relief="flat", padx=16, pady=6,
-                            cursor="hand2", command=lambda: elegir_carpeta_reportes(entry_ruta))
-    btn_carpeta.pack(side="left")
-    tk.Label(top, text="Aquí se guardan las evidencias de los justificantes. Si no subes evidencia, el justificante se guarda igual.",
-             bg="#FFFFFF", fg="#6B7A8F", font=(FUENTE_TEXTO, 9)).pack(anchor="w", pady=(6, 0))
 
-    # ===== FILTRO COMO PÍLDORAS - IGUAL QUE REPORTES =====
+    tk.Button(
+        fila_carpeta, text="Cambiar carpeta",
+        bg=COLOR_AZUL_OSCURO, fg="white",
+        font=(FUENTE_TEXTO, 9, "bold"), relief="flat",
+        padx=13, pady=5, cursor="hand2",
+        command=lambda: elegir_carpeta_reportes(entry_ruta)
+    ).pack(side="left")
+
+    tk.Label(
+        top,
+        text="Las fotografías se guardan en MySQL y se notifican a Dirección.",
+        bg=COLOR_PANEL, fg=COLOR_SUAVE,
+        font=(FUENTE_TEXTO, 8)
+    ).pack(anchor="w", pady=(5, 0))
+
+    # Filtros.
     fila_filtro = tk.Frame(parent, bg=COLOR_FONDO)
-    fila_filtro.pack(fill="x", pady=(0, 12))
-    tk.Label(fila_filtro, text="Mostrar:", bg=COLOR_FONDO, fg="white",
-             font=(FUENTE_TEXTO, 11, "bold")).pack(side="left", padx=(0, 10))
+    fila_filtro.pack(fill="x", pady=(0, 9))
+
+    tk.Label(
+        fila_filtro, text="Mostrar:",
+        bg=COLOR_FONDO, fg=COLOR_TEXTO,
+        font=(FUENTE_TEXTO, 10, "bold")
+    ).pack(side="left", padx=(0, 8))
 
     def cambiar_filtro(nuevo):
         global FILTRO_JUSTIFICANTES
+        if nuevo == FILTRO_JUSTIFICANTES:
+            return
         FILTRO_JUSTIFICANTES = nuevo
         mostrar_profesor("Justificantes")
 
     for texto, emoji in [("Todos", "📋"), ("Con evidencia", "📎"), ("Sin evidencia", "📄")]:
-        activo = (FILTRO_JUSTIFICANTES == texto)
-        bg = "#1E3A5F" if activo else "#0B2A4A"
-        b = tk.Button(fila_filtro, text=f"{emoji}  {texto}", bg=bg, fg="white",
-                      font=(FUENTE_TEXTO, 10, "bold"), relief="flat", padx=18, pady=7,
-                      cursor="hand2", command=lambda t=texto: cambiar_filtro(t))
-        b.pack(side="left", padx=4)
+        activo = FILTRO_JUSTIFICANTES == texto
+        color_fondo = COLOR_AZUL if activo else COLOR_AZUL_OSCURO
+        tk.Button(
+            fila_filtro, text=f"{emoji}  {texto}",
+            bg=color_fondo, fg="white",
+            activebackground=COLOR_AZUL, activeforeground="white",
+            font=(FUENTE_TEXTO, 9, "bold"), relief="flat",
+            padx=12, pady=5, cursor="hand2",
+            command=lambda t=texto: cambiar_filtro(t)
+        ).pack(side="left", padx=3)
 
-    # ===== BUSCAR DATOS - SOLO TU TABLA ORIGINAL =====
-    # Si todavía NO pegas lo de evidencia, borra la línea de Ruta_evidencia y el filtro de evidencia no filtra, solo muestra Todos.
+    # Consultar justificantes del grupo docente.
     filtro_sql = ""
     if FILTRO_JUSTIFICANTES == "Con evidencia":
-        filtro_sql = " AND j.Ruta_evidencia IS NOT NULL AND j.Ruta_evidencia != '' "
+        filtro_sql = (
+            " AND ((j.Ruta_evidencia IS NOT NULL AND j.Ruta_evidencia != '') "
+            "OR j.evidencia_blob IS NOT NULL) "
+        )
     elif FILTRO_JUSTIFICANTES == "Sin evidencia":
-        filtro_sql = " AND (j.Ruta_evidencia IS NULL OR j.Ruta_evidencia = '') "
+        filtro_sql = (
+            " AND ((j.Ruta_evidencia IS NULL OR j.Ruta_evidencia = '') "
+            "AND j.evidencia_blob IS NULL) "
+        )
 
     filas = ejecutar_sql(
-        "SELECT j.Id_justificante AS id_justificante, j.Fecha AS fecha, j.Motivo AS motivo, j.Ruta_evidencia AS ruta_evidencia, "
-        "a.Numero_lista AS numero_lista, a.Nombre AS nombre, a.Apellido AS apellido, g.Nombre AS grupo "
-        "FROM justificantes j INNER JOIN alumnos a ON a.Id_alumno=j.Id_alumno "
-        "INNER JOIN grupos g ON g.Id_grupo=a.Id_grupo WHERE g.Nombre=%s " + filtro_sql +
-        "ORDER BY j.Fecha DESC",
+        "SELECT j.Id_justificante AS id_justificante, j.Fecha AS fecha, "
+        "j.Motivo AS motivo, j.Ruta_evidencia AS ruta_evidencia, "
+        "j.nombre_evidencia AS nombre_evidencia, "
+        "(j.evidencia_blob IS NOT NULL) AS tiene_evidencia_blob, "
+        "a.Numero_lista AS numero_lista, a.Nombre AS nombre, "
+        "a.Apellido AS apellido, g.Nombre AS grupo "
+        "FROM justificantes j "
+        "INNER JOIN alumnos a ON a.Id_alumno=j.Id_alumno "
+        "INNER JOIN grupos g ON g.Id_grupo=a.Id_grupo "
+        "WHERE g.Nombre=%s " + filtro_sql +
+        "ORDER BY j.Fecha DESC, j.Id_justificante DESC",
         (grupo_docente_nombre or grupo_actual,), True
+    ) or []
+
+    # Dos columnas iguales: mismo ancho y misma altura para ambos paneles.
+    zona_paneles = tk.Frame(parent, bg=COLOR_FONDO)
+    zona_paneles.pack(fill="both", expand=True)
+
+    zona_paneles.grid_columnconfigure(0, weight=1, uniform="paneles_justificantes")
+    zona_paneles.grid_columnconfigure(1, weight=1, uniform="paneles_justificantes")
+    zona_paneles.grid_rowconfigure(0, weight=1)
+
+    panel_nuevo = tk.Frame(
+        zona_paneles, bg=COLOR_PANEL, padx=18, pady=16,
+        highlightbackground=COLOR_BORDE, highlightthickness=1
     )
+    panel_nuevo.grid(row=0, column=0, sticky="nsew", padx=(0, 7))
+
+    panel_historial = tk.Frame(
+        zona_paneles, bg=COLOR_PANEL, padx=18, pady=16,
+        highlightbackground=COLOR_BORDE, highlightthickness=1
+    )
+    panel_historial.grid(row=0, column=1, sticky="nsew", padx=(7, 0))
+
+    # PANEL IZQUIERDO: nuevo justificante.
+    tk.Label(
+        panel_nuevo, text="＋  Nuevo justificante",
+        bg=COLOR_PANEL, fg=COLOR_TEXTO,
+        font=(FUENTE_TITULO, 16, "bold")
+    ).pack(anchor="w")
+
+    tk.Label(
+        panel_nuevo,
+        text="Registra el motivo de la inasistencia de un alumno y adjunta una fotografía si es necesario.",
+        bg=COLOR_PANEL, fg=COLOR_SUAVE,
+        font=(FUENTE_TEXTO, 9), wraplength=360,
+        justify="left"
+    ).pack(anchor="w", pady=(6, 16))
+
+    separador_nuevo = tk.Frame(panel_nuevo, bg=COLOR_BORDE, height=1)
+    separador_nuevo.pack(fill="x", pady=(0, 16))
+
+    alumnos_grupo = obtener_alumnos()
+    mapa_alumnos = {}
+    opciones_alumnos = []
+
+    for alumno in alumnos_grupo:
+        etiqueta = f"{alumno.get('numero_lista') or '—'}  ·  {alumno['nombre']}"
+        mapa_alumnos[etiqueta] = alumno
+        opciones_alumnos.append(etiqueta)
+
+    tk.Label(
+        panel_nuevo, text="Alumno",
+        bg=COLOR_PANEL, fg=COLOR_TEXTO,
+        font=(FUENTE_TEXTO, 10, "bold")
+    ).pack(anchor="w", pady=(0, 5))
+
+    alumno_var = tk.StringVar(
+        value=opciones_alumnos[0] if opciones_alumnos else ""
+    )
+    selector_nuevo = ttk.Combobox(
+        panel_nuevo, textvariable=alumno_var,
+        values=opciones_alumnos, state="readonly"
+    )
+    selector_nuevo.pack(fill="x", ipady=4)
+
+    def abrir_nuevo_justificante():
+        alumno_seleccionado = mapa_alumnos.get(alumno_var.get())
+        if alumno_seleccionado is None:
+            messagebox.showwarning(
+                "Justificante", "Selecciona un alumno del grupo."
+            )
+            return
+        abrir_formulario_justificante(alumno_seleccionado)
+
+    boton_nuevo = tk.Button(
+        panel_nuevo, text="＋  Crear justificante",
+        command=abrir_nuevo_justificante,
+        bg=COLOR_VERDE, fg="white",
+        activebackground=COLOR_VERDE, activeforeground="white",
+        font=(FUENTE_TEXTO, 10, "bold"),
+        relief="flat", padx=14, pady=10, cursor="hand2"
+    )
+    boton_nuevo.pack(fill="x", pady=(14, 12))
+
+    nota_evidencia = tk.Frame(
+        panel_nuevo, bg=COLOR_CAMPO, padx=12, pady=11,
+        highlightbackground=COLOR_BORDE, highlightthickness=1
+    )
+    nota_evidencia.pack(fill="x", pady=(2, 0))
+
+    tk.Label(
+        nota_evidencia, text="📎  Evidencia fotográfica opcional",
+        bg=COLOR_CAMPO, fg=COLOR_TEXTO,
+        font=(FUENTE_TEXTO, 9, "bold")
+    ).pack(anchor="w")
+
+    tk.Label(
+        nota_evidencia,
+        text="Puedes adjuntar JPG, PNG o WEBP. Máximo 5 MB.",
+        bg=COLOR_CAMPO, fg=COLOR_SUAVE,
+        font=(FUENTE_TEXTO, 8), wraplength=350,
+        justify="left"
+    ).pack(anchor="w", pady=(4, 0))
+
+    if not alumnos_grupo:
+        boton_nuevo.configure(state="disabled", bg=COLOR_SUAVE)
+        tk.Label(
+            panel_nuevo, text="No hay alumnos registrados en este grupo.",
+            bg=COLOR_PANEL, fg=COLOR_ROJO,
+            font=(FUENTE_TEXTO, 9, "bold")
+        ).pack(anchor="w", pady=(10, 0))
+
+    # PANEL DERECHO: historial de justificantes.
+    encabezado_historial = tk.Frame(panel_historial, bg=COLOR_PANEL)
+    encabezado_historial.pack(fill="x")
+
+    tk.Label(
+        encabezado_historial, text="▤  Justificantes registrados",
+        bg=COLOR_PANEL, fg=COLOR_TEXTO,
+        font=(FUENTE_TITULO, 16, "bold")
+    ).pack(side="left", anchor="w")
+
+    tk.Label(
+        encabezado_historial, text=str(len(filas)),
+        bg=COLOR_AZUL_OSCURO, fg="white",
+        font=(FUENTE_TEXTO, 9, "bold"),
+        padx=9, pady=3
+    ).pack(side="right")
+
+    tk.Label(
+        panel_historial,
+        text=f"Grupo {grupo_docente_nombre or grupo_actual} · Más recientes primero",
+        bg=COLOR_PANEL, fg=COLOR_SUAVE,
+        font=(FUENTE_TEXTO, 8)
+    ).pack(anchor="w", pady=(5, 10))
+
+    separador_historial = tk.Frame(panel_historial, bg=COLOR_BORDE, height=1)
+    separador_historial.pack(fill="x", pady=(0, 8))
+
+    zona_lista = tk.Frame(panel_historial, bg=COLOR_PANEL)
+    zona_lista.pack(fill="both", expand=True)
 
     if not filas:
-        vacio = tk.Frame(parent, bg="#FFFFFF", padx=20, pady=30)
-        vacio.pack(fill="x")
-        tk.Label(vacio, text="✨  No hay justificantes en esta vista", bg="#FFFFFF",
-                 fg="#0B2A4A", font=(FUENTE_TEXTO, 13, "bold")).pack()
-        tk.Label(vacio, text="Cuando guardes un justificante, aparecerá aquí como una tarjeta.",
-                 bg="#FFFFFF", fg="#6B7A8F", font=(FUENTE_TEXTO, 10)).pack()
+        vacio = tk.Frame(zona_lista, bg=COLOR_CAMPO, padx=15, pady=24,
+                         highlightbackground=COLOR_BORDE, highlightthickness=1)
+        vacio.pack(fill="x", pady=6)
+        tk.Label(
+            vacio, text="Aún no hay justificantes",
+            bg=COLOR_CAMPO, fg=COLOR_TEXTO,
+            font=(FUENTE_TEXTO, 11, "bold")
+        ).pack()
+        tk.Label(
+            vacio, text="Cuando registres uno, aparecerá aquí.",
+            bg=COLOR_CAMPO, fg=COLOR_SUAVE,
+            font=(FUENTE_TEXTO, 9)
+        ).pack(pady=(4, 0))
     else:
-        # ===== SCROLL IGUAL QUE REPORTES =====
-        canvas = tk.Canvas(parent, bg=COLOR_FONDO, highlightthickness=0)
-        scrollbar = tk.Scrollbar(parent, orient="vertical", command=canvas.yview)
-        contenedor = tk.Frame(canvas, bg=COLOR_FONDO)
-        contenedor.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas.create_window((0, 0), window=contenedor, anchor="nw")
+        canvas = tk.Canvas(
+            zona_lista, bg=COLOR_PANEL, highlightthickness=0,
+            bd=0
+        )
+        scrollbar = tk.Scrollbar(
+            zona_lista, orient="vertical", command=canvas.yview
+        )
+        lista_interior = tk.Frame(canvas, bg=COLOR_PANEL)
+
+        ventana_lista = canvas.create_window(
+            (0, 0), window=lista_interior, anchor="nw"
+        )
+
+        def ajustar_scroll_region(_evento=None):
+            canvas.configure(scrollregion=canvas.bbox("all"))
+
+        def ajustar_ancho_lista(evento):
+            canvas.itemconfigure(ventana_lista, width=evento.width)
+
+        lista_interior.bind("<Configure>", ajustar_scroll_region)
+        canvas.bind("<Configure>", ajustar_ancho_lista)
         canvas.configure(yscrollcommand=scrollbar.set)
+
         canvas.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
 
         for fila in filas:
-            crear_tarjeta_justificante(contenedor, fila)
+            id_jus = int(fila["id_justificante"])
+            alumno_nombre = f"{fila['nombre']} {fila['apellido']}".strip()
 
-        def _on_mousewheel(event):
-            canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
-        canvas.bind_all("<MouseWheel>", _on_mousewheel)
+            tarjeta = tk.Frame(
+                lista_interior, bg=COLOR_CAMPO,
+                padx=10, pady=9,
+                highlightbackground=COLOR_BORDE,
+                highlightthickness=1
+            )
+            tarjeta.pack(fill="x", padx=2, pady=4)
 
-    # ===== ABAJO LA TABLA PARA CREAR UNO NUEVO =====
-    tk.Label(parent, text="Selecciona un alumno abajo y pulsa Justificante para crear uno nuevo:",
-             bg=COLOR_FONDO, fg=COLOR_DORADO, font=(FUENTE_TEXTO, 11, "bold")).pack(anchor="w", pady=(14, 0))
-    vista_tabla_alumnos(parent, False)
+            fila_titulo = tk.Frame(tarjeta, bg=COLOR_CAMPO)
+            fila_titulo.pack(fill="x")
+
+            tk.Label(
+                fila_titulo, text=alumno_nombre,
+                bg=COLOR_CAMPO, fg=COLOR_TEXTO,
+                font=(FUENTE_TEXTO, 9, "bold")
+            ).pack(side="left", anchor="w", fill="x", expand=True)
+
+            tk.Label(
+                fila_titulo, text=str(fila["fecha"]),
+                bg=COLOR_CAMPO, fg=COLOR_SUAVE,
+                font=(FUENTE_TEXTO, 8)
+            ).pack(side="right")
+
+            tk.Label(
+                tarjeta,
+                text=f"No. lista {fila['numero_lista']}  ·  {fila['grupo']}",
+                bg=COLOR_CAMPO, fg=COLOR_SUAVE,
+                font=(FUENTE_TEXTO, 8)
+            ).pack(anchor="w", pady=(2, 4))
+
+            tk.Label(
+                tarjeta, text=fila["motivo"],
+                bg=COLOR_CAMPO, fg=COLOR_TEXTO,
+                font=(FUENTE_TEXTO, 9),
+                wraplength=330, justify="left"
+            ).pack(anchor="w", pady=(0, 7))
+
+            fila_acciones = tk.Frame(tarjeta, bg=COLOR_CAMPO)
+            fila_acciones.pack(fill="x")
+
+            if fila.get("tiene_evidencia_blob"):
+                tk.Button(
+                    fila_acciones, text="📷 Ver foto",
+                    command=lambda i=id_jus: ver_foto_justificante_desde_bd(i),
+                    bg=COLOR_AZUL, fg="white",
+                    activebackground=COLOR_AZUL, activeforeground="white",
+                    font=(FUENTE_TEXTO, 8, "bold"),
+                    relief="flat", padx=9, pady=5,
+                    cursor="hand2"
+                ).pack(side="left", padx=(0, 5))
+            elif fila.get("ruta_evidencia"):
+                tk.Button(
+                    fila_acciones, text="📎 Ver evidencia",
+                    command=lambda r=fila.get("ruta_evidencia"): abrir_evidencia_justificante(r),
+                    bg=COLOR_AZUL, fg="white",
+                    activebackground=COLOR_AZUL, activeforeground="white",
+                    font=(FUENTE_TEXTO, 8, "bold"),
+                    relief="flat", padx=9, pady=5,
+                    cursor="hand2"
+                ).pack(side="left", padx=(0, 5))
+
+            tk.Button(
+                fila_acciones, text="📁 Archivar",
+                command=lambda i=id_jus: archivar_justificante_por_id(i),
+                bg="#946200", fg="white",
+                activebackground="#946200", activeforeground="white",
+                font=(FUENTE_TEXTO, 8, "bold"),
+                relief="flat", padx=9, pady=5,
+                cursor="hand2"
+            ).pack(side="left", padx=(0, 5))
+
+            tk.Button(
+                fila_acciones, text="Eliminar",
+                command=lambda i=id_jus: eliminar_justificante_por_id(i),
+                bg=COLOR_ROJO, fg="white",
+                activebackground=COLOR_ROJO, activeforeground="white",
+                font=(FUENTE_TEXTO, 8, "bold"),
+                relief="flat", padx=9, pady=5,
+                cursor="hand2"
+            ).pack(side="left")
+
+        def desplazar_rueda(evento):
+            canvas.yview_scroll(int(-1 * (evento.delta / 120)), "units")
+
+        canvas.bind("<MouseWheel>", desplazar_rueda)
 
 def vista_justificantes_director():
     parent = area_contenido
 
     tk.Label(parent, text="Justificantes de todos los grupos", bg=COLOR_FONDO,
-             fg="white", font=(FUENTE_TITULO, 22, "bold")).pack(anchor="w", pady=(0, 10))
+             fg=COLOR_TEXTO, font=(FUENTE_TITULO, 22, "bold")).pack(anchor="w", pady=(0, 10))
 
-    top = tk.Frame(parent, bg="#FFFFFF", padx=16, pady=12)
+    top = tk.Frame(parent, bg=COLOR_PANEL, padx=16, pady=12,
+                   highlightbackground=COLOR_BORDE, highlightthickness=1)
     top.pack(fill="x", pady=(0, 12))
-    tk.Label(top, text="📁  Carpeta de evidencias", bg="#FFFFFF",
-             fg="#0B2A4A", font=(FUENTE_TEXTO, 11, "bold")).pack(anchor="w")
-    tk.Label(top, text="Aquí se ven TODOS los justificantes que guardaron los profesores, de todos los grupos.",
-             bg="#FFFFFF", fg="#6B7A8F", font=(FUENTE_TEXTO, 9)).pack(anchor="w", pady=(4, 0))
+    tk.Label(top, text="📁  Copias locales de fotografías", bg=COLOR_PANEL,
+             fg=COLOR_TEXTO, font=(FUENTE_TEXTO, 11, "bold")).pack(anchor="w")
+    tk.Label(top, text="Todos los justificantes y sus fotografías se guardan en MySQL. Al pulsar ‘Ver fotografía’, se abre una copia en esta carpeta.",
+             bg=COLOR_PANEL, fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 9), wraplength=850, justify="left").pack(anchor="w", pady=(4, 0))
     tk.Label(top, text=f"Ruta: {CARPETA_EVIDENCIAS}",
-             bg="#FFFFFF", fg="#0B7AEA", font=(FUENTE_TEXTO, 9, "bold")).pack(anchor="w", pady=(2, 0))
-    tk.Button(top, text="📁  Cambiar carpeta", bg="#0B7AEA", fg="white",
+             bg=COLOR_PANEL, fg=COLOR_AZUL, font=(FUENTE_TEXTO, 9, "bold")).pack(anchor="w", pady=(2, 0))
+    tk.Button(top, text="📁  Cambiar carpeta", bg=COLOR_AZUL, fg="white",
               font=(FUENTE_TEXTO, 10, "bold"), relief="flat", padx=12, pady=6,
               command=cambiar_carpeta_evidencias).pack(anchor="w", pady=(8, 0))
 
     # Todos los grupos, no solo el del profesor
     filas = ejecutar_sql(
-        "SELECT j.Id_justificante AS id_justificante, j.Fecha AS fecha, j.Motivo AS motivo, j.Ruta_evidencia AS ruta_evidencia, "
+        "SELECT j.Id_justificante AS id_justificante, j.Fecha AS fecha, j.Motivo AS motivo, "
+        "j.Ruta_evidencia AS ruta_evidencia, j.nombre_evidencia AS nombre_evidencia, "
+        "(j.evidencia_blob IS NOT NULL) AS tiene_evidencia_blob, "
         "a.Numero_lista AS numero_lista, a.Nombre AS nombre, a.Apellido AS apellido, g.Nombre AS grupo "
         "FROM justificantes j INNER JOIN alumnos a ON a.Id_alumno=j.Id_alumno "
         "INNER JOIN grupos g ON g.Id_grupo=a.Id_grupo "
@@ -3615,12 +4141,13 @@ def vista_justificantes_director():
     )
 
     if not filas:
-        vacio = tk.Frame(parent, bg="#FFFFFF", padx=20, pady=30)
+        vacio = tk.Frame(parent, bg=COLOR_PANEL, padx=20, pady=30,
+                         highlightbackground=COLOR_BORDE, highlightthickness=1)
         vacio.pack(fill="x")
-        tk.Label(vacio, text="✨  No hay justificantes todavía", bg="#FFFFFF",
-                 fg="#0B2A4A", font=(FUENTE_TEXTO, 13, "bold")).pack()
+        tk.Label(vacio, text="✨  No hay justificantes todavía", bg=COLOR_PANEL,
+                 fg=COLOR_TEXTO, font=(FUENTE_TEXTO, 13, "bold")).pack()
         tk.Label(vacio, text="Cuando un profesor guarde un justificante, aparecerá aquí.",
-                 bg="#FFFFFF", fg="#6B7A8F", font=(FUENTE_TEXTO, 10)).pack()
+                 bg=COLOR_PANEL, fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 10)).pack()
         return
 
     canvas = tk.Canvas(parent, bg=COLOR_FONDO, highlightthickness=0)
@@ -3642,6 +4169,7 @@ def vista_justificantes_director():
 def archivar_justificante_por_id(id_justificante):
     filas = ejecutar_sql(
         "SELECT j.Fecha AS fecha, j.Motivo AS motivo, j.Ruta_evidencia AS ruta_evidencia, "
+        "j.nombre_evidencia AS nombre_evidencia, (j.evidencia_blob IS NOT NULL) AS tiene_evidencia_blob, "
         "a.Nombre AS nombre, a.Apellido AS apellido, a.Numero_lista AS numero_lista, g.Nombre AS grupo "
         "FROM justificantes j INNER JOIN alumnos a ON a.Id_alumno=j.Id_alumno "
         "INNER JOIN grupos g ON g.Id_grupo=a.Id_grupo WHERE j.Id_justificante=%s",
@@ -3660,7 +4188,7 @@ def archivar_justificante_por_id(id_justificante):
         "====================================\n"
         f"ID: {id_justificante}\nFecha falta: {r['fecha']}\nArchivado: {date.today()}\n"
         f"Grupo: {r['grupo']}\nNo. Lista: {r['numero_lista']}\nAlumno: {alumno}\n\n"
-        f"Motivo:\n{r['motivo']}\n\nEvidencia:\n{r['ruta_evidencia'] or 'Sin evidencia adjunta'}\n"
+        f"Motivo:\n{r['motivo']}\n\nEvidencia:\n{r['nombre_evidencia'] if r.get('tiene_evidencia_blob') else (r['ruta_evidencia'] or 'Sin evidencia adjunta')}\n"
     )
     try:
         with open(ruta_completa, "w", encoding="utf-8") as f:
@@ -3670,36 +4198,67 @@ def archivar_justificante_por_id(id_justificante):
         return
     messagebox.showinfo("Archivado", f"Guardado en:\n{nombre_archivo}\n\nCarpeta:\n{CARPETA_EVIDENCIAS}")
 
+def ver_foto_justificante_desde_bd(id_justificante):
+    """Descarga una foto desde MySQL y la abre en el equipo de Dirección."""
+    filas = ejecutar_sql(
+        "SELECT evidencia_blob, nombre_evidencia FROM justificantes WHERE Id_justificante=%s",
+        (id_justificante,), True
+    )
+    if not filas or not filas[0].get("evidencia_blob"):
+        messagebox.showwarning("Evidencia", "Este justificante no tiene una fotografía guardada.")
+        return
+
+    contenido = filas[0]["evidencia_blob"]
+    nombre_original = os.path.basename(filas[0].get("nombre_evidencia") or "evidencia.jpg")
+    extension = os.path.splitext(nombre_original)[1].lower()
+    if extension not in (".jpg", ".jpeg", ".png", ".webp"):
+        extension = ".jpg"
+    nombre_local = f"Justificante_{id_justificante}{extension}"
+    try:
+        os.makedirs(CARPETA_EVIDENCIAS, exist_ok=True)
+        ruta_local = os.path.join(CARPETA_EVIDENCIAS, nombre_local)
+        with open(ruta_local, "wb") as archivo:
+            archivo.write(bytes(contenido))
+        if os.name == "nt":
+            os.startfile(ruta_local)
+        else:
+            import webbrowser
+            webbrowser.open("file://" + os.path.abspath(ruta_local))
+    except Exception as error:
+        messagebox.showerror("Evidencia", f"No se pudo abrir la fotografía:\n{error}")
+
+
 def crear_tarjeta_justificante(parent, r):
     """Tarjeta igualita a la de Reportes de tu foto."""
     id_jus = int(r['id_justificante'])
     alumno = f"{r['nombre']} {r['apellido']}"
     inicial = r['nombre'][0].upper() if r['nombre'] else "A"
 
-    card = tk.Frame(parent, bg="white", padx=16, pady=12, highlightthickness=3, highlightbackground="#28A745")
+    card = tk.Frame(parent, bg=COLOR_PANEL, padx=16, pady=12,
+                    highlightthickness=1, highlightbackground=COLOR_BORDE)
     card.pack(fill="x", pady=6, padx=2)
 
     # Fila 1: Avatar + Nombre + Fecha - IGUAL QUE TU FOTO
-    fila1 = tk.Frame(card, bg="white")
+    fila1 = tk.Frame(card, bg=COLOR_PANEL)
     fila1.pack(fill="x")
     avatar = tk.Label(fila1, text=inicial, bg="#0B2A4A", fg="white",
                       font=(FUENTE_TEXTO, 14, "bold"), width=3, height=1, padx=6, pady=4)
     avatar.pack(side="left", padx=(0, 12))
-    info = tk.Frame(fila1, bg="white")
+    info = tk.Frame(fila1, bg=COLOR_PANEL)
     info.pack(side="left", fill="x", expand=True)
-    tk.Label(info, text=alumno, bg="white", fg="#0B2A4A",
+    tk.Label(info, text=alumno, bg=COLOR_PANEL, fg=COLOR_TEXTO,
              font=(FUENTE_TEXTO, 13, "bold")).pack(anchor="w")
     tk.Label(info, text=f"Grupo {r['grupo']}  •  No. lista {r['numero_lista']}  •  Fecha falta: {r['fecha']}",
-             bg="white", fg="#6B7A8F", font=(FUENTE_TEXTO, 9)).pack(anchor="w")
+             bg=COLOR_PANEL, fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 9)).pack(anchor="w")
     tk.Label(fila1, text="  JUSTIFICANTE  ", bg="#28A745", fg="white",
              font=(FUENTE_TEXTO, 10, "bold"), padx=10, pady=4).pack(side="right")
 
     # Motivo - como la Descripción de Reportes
-    tk.Label(card, text=r['motivo'], bg="white", fg="#2B2B2B",
+    tk.Label(card, text=r['motivo'], bg=COLOR_PANEL, fg=COLOR_TEXTO,
              font=(FUENTE_TEXTO, 11), wraplength=700, justify="left").pack(anchor="w", pady=(10, 10))
 
     # Botones en la misma tarjeta
-    fila_btn = tk.Frame(card, bg="white")
+    fila_btn = tk.Frame(card, bg=COLOR_PANEL)
     fila_btn.pack(fill="x")
     def btn(texto, bg, comando):
         b = tk.Button(fila_btn, text=texto, bg=bg, fg="white",
@@ -3708,10 +4267,12 @@ def crear_tarjeta_justificante(parent, r):
         b.pack(side="left", padx=(0, 8))
         return b
 
-    if r.get('ruta_evidencia'):
+    if r.get("tiene_evidencia_blob"):
+        btn("📷  Ver fotografía", "#0B7AEA", lambda: ver_foto_justificante_desde_bd(id_jus))
+    elif r.get('ruta_evidencia'):
         btn("📎  Ver evidencia", "#0B7AEA", lambda: abrir_evidencia_justificante(r.get('ruta_evidencia')))
     else:
-        tk.Label(fila_btn, text="Sin evidencia", bg="white", fg="#6B7A8F",
+        tk.Label(fila_btn, text="Sin fotografía adjunta", bg=COLOR_PANEL, fg=COLOR_SUAVE,
                  font=(FUENTE_TEXTO, 10, "italic")).pack(side="left", padx=(0, 8))
 
     btn("📁  Archivar", "#946200", lambda: archivar_justificante_por_id(id_jus))
@@ -3813,7 +4374,7 @@ def mostrar_cambiar_clave_director():
         mostrar_login()
         return
     parent = construir_panel("DIRECTIVO", "Seguridad de la cuenta", (
-        ("Volver al panel", lambda: mostrar_director("Inicio")),
+        ("Volver al panel", lambda: navegar_director("Inicio")),
         ("Alumnos", lambda: mostrar_director("Alumnos")),
         ("Grupos y docentes", lambda: mostrar_director("Docentes"))
     ))
@@ -4198,10 +4759,13 @@ def agregar_bienvenida(parent, tipo, grupo=None):
 
     texto = random.choice(mensajes)
 
-    banner = tk.Frame(parent, bg="#EAF1F8", padx=16, pady=10)
+    banner = tk.Frame(
+        parent, bg=COLOR_BANNER, padx=18, pady=13,
+        highlightbackground=COLOR_BORDE, highlightthickness=1
+    )
     banner.pack(fill="x", pady=(0, 12))
     tk.Label(
-        banner, text=texto, bg="#EAF1F8", fg=COLOR_AZUL,
+        banner, text=texto, bg=COLOR_BANNER, fg=COLOR_TEXTO,
         font=(FUENTE_TEXTO, 11, "bold"), anchor="w", justify="left",
         wraplength=1000
     ).pack(fill="x")
@@ -4439,12 +5003,26 @@ def mostrar_login():
 
     contenedor = tk.Frame(ventana, bg=COLOR_FONDO)
     contenedor.pack(fill="both", expand=True)
+
+    # El usuario puede elegir el tema antes de iniciar sesión.
+    barra_tema_login = tk.Frame(contenedor, bg=COLOR_FONDO)
+    barra_tema_login.pack(fill="x", padx=30, pady=(18, 0))
+    tk.Button(
+        barra_tema_login,
+        text="☀  Modo claro" if MODO_OSCURO else "☾  Modo oscuro",
+        command=alternar_tema,
+        bg=COLOR_AZUL_OSCURO, fg="white",
+        activebackground=COLOR_AZUL, activeforeground="white",
+        font=(FUENTE_TEXTO, 10, "bold"), relief="flat",
+        padx=15, pady=8, cursor="hand2"
+    ).pack(side="right")
+
     tk.Label(contenedor, text="SAT NEZA HQX", font=(FUENTE_TITULO, 34, "bold"),
-             fg="white", bg=COLOR_FONDO).pack(pady=(35, 5))
+             fg=COLOR_TEXTO, bg=COLOR_FONDO).pack(pady=(22, 5))
     tk.Label(contenedor, text="SISTEMA DE CONTROL ESCOLAR", font=(FUENTE_TEXTO, 15, "bold"),
              fg=COLOR_DORADO, bg=COLOR_FONDO).pack(pady=(0, 12))
     tk.Label(contenedor, text="COMPROMETIDOS CON LA EDUCACIÓN Y EL FUTURO",
-             font=(FUENTE_TEXTO, 11), fg="#D5DFEA", bg=COLOR_FONDO).pack(pady=(0, 15))
+             font=(FUENTE_TEXTO, 11), fg=COLOR_SUAVE, bg=COLOR_FONDO).pack(pady=(0, 15))
 
     tarjeta = tk.Frame(contenedor, bg=COLOR_PANEL, padx=48, pady=30,
                        highlightbackground=COLOR_DORADO, highlightthickness=2)
@@ -4462,13 +5040,14 @@ def mostrar_login():
              fg=COLOR_TEXTO, bg=COLOR_PANEL).pack(anchor="w")
     # Campo compuesto: el botón del ojo queda dentro del mismo recuadro.
     fila_clave = tk.Frame(
-        tarjeta, bg="white", bd=1, relief="solid",
-        highlightthickness=1, highlightbackground="#B8C4D1"
+        tarjeta, bg=COLOR_CAMPO, bd=1, relief="solid",
+        highlightthickness=1, highlightbackground=COLOR_BORDE
     )
     fila_clave.pack(fill="x", pady=(5, 12), ipady=2)
     entrada_clave = tk.Entry(
         fila_clave, width=32, font=(FUENTE_TEXTO, 12),
-        relief="flat", bd=0, show="*", bg="white", fg=COLOR_TEXTO
+        relief="flat", bd=0, show="*", bg=COLOR_CAMPO, fg=COLOR_TEXTO,
+        insertbackground=COLOR_TEXTO
     )
     entrada_clave.pack(side="left", fill="x", expand=True, padx=(9, 3), ipady=7)
     ver = tk.BooleanVar(value=False)
@@ -4479,8 +5058,8 @@ def mostrar_login():
         ojo.configure(text="◉" if ver.get() else "👁")
 
     ojo = tk.Button(
-        fila_clave, text="👁", command=alternar, bg="white", fg=COLOR_AZUL,
-        activebackground="#EEF3F8", activeforeground=COLOR_AZUL,
+        fila_clave, text="👁", command=alternar, bg=COLOR_CAMPO, fg=COLOR_AZUL,
+        activebackground=COLOR_BANNER, activeforeground=COLOR_TEXTO,
         relief="flat", bd=0, cursor="hand2", font=(FUENTE_TEXTO, 13, "bold"),
         width=3
     )
@@ -4561,6 +5140,7 @@ def mostrar_login():
                  bg=COLOR_PANEL, fg=COLOR_SUAVE, wraplength=350, font=(FUENTE_TEXTO, 9)).pack(pady=(7, 0))
     tk.Label(contenedor, text="ASISTENCIA  •  RETARDOS  •  FALTAS  •  INCIDENCIAS",
              font=(FUENTE_TEXTO, 10, "bold"), fg=COLOR_DORADO, bg=COLOR_FONDO).pack(pady=18)
+    aplicar_tema_widgets(ventana)
 
 
 # =====================================================================
