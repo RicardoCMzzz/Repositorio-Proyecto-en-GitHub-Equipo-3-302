@@ -126,6 +126,7 @@ import mysql.connector
 from mysql.connector import Error
 import os
 import json
+import random
 
 COLOR_FONDO = "#0B1726"
 COLOR_PANEL = "#FFFFFF"
@@ -137,6 +138,13 @@ COLOR_SUAVE = "#667085"
 COLOR_VERDE = "#2E7D32"
 COLOR_ROJO = "#B71C1C"
 COLOR_AMARILLO = "#DCEAF5"
+
+def crear_burbuja_roja(parent, texto, comando):
+    burbuja = tk.Canvas(parent, width=150, height=38, bg=COLOR_AZUL_OSCURO, highlightthickness=0, cursor="hand2")
+    burbuja.create_oval(2, 2, 148, 36, fill="#D32F2F", outline="#B71C1C", width=2)
+    burbuja.create_text(75, 19, text=texto, fill="white", font=("Arial", 11, "bold"))
+    burbuja.bind("<Button-1>", lambda e: comando())
+    return burbuja
 
 ARCHIVO_RUTA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ruta_evidencias.json")
 
@@ -229,6 +237,10 @@ fecha_seleccionada = date.today()
 grupos = {}
 usuario_actual_id = None
 rol_actual = None
+nombre_usuario_actual = None
+boton_notificaciones_header = None
+etiqueta_notificaciones_dashboard = None
+tabla_notificaciones_actual = None
 
 
 def preparar_tabla_control():
@@ -449,12 +461,25 @@ def mostrar_encabezado(titulo, rol):
         fg=COLOR_DORADO
     ).pack(side="left", padx=15)
 
-     crear_boton(
-        barra,
-        "Cerrar sesión",
-        mostrar_login,
-        COLOR_AZUL_OSCURO
-    ).pack(side="left")
+    global boton_notificaciones_header
+    boton_notificaciones_header = None
+    if str(rol).strip().upper() in ("DIRECTIVO", "DIRECTOR"):
+        boton_notificaciones_header = tk.Button(
+            barra,
+            text="🔔 0",
+            command=lambda: mostrar_director("Notificaciones"),
+            bg=COLOR_VERDE,
+            fg="white",
+            activebackground=COLOR_VERDE,
+            activeforeground="white",
+            font=(FUENTE_TEXTO, 11, "bold"),
+            relief="flat",
+            padx=16,
+            pady=7,
+            cursor="hand2"
+        )
+        boton_notificaciones_header.pack(side="right", padx=(8, 2))
+        actualizar_boton_notificaciones()
 
 
 def crear_area_contenido():
@@ -611,12 +636,6 @@ def mostrar_registro():
              bg=COLOR_FONDO).pack(pady=12)
 
 
-
-
-
-
-
-
 def contar_estado(alumno, estado):
     """Cuenta cuántas veces aparece un estado de asistencia."""
     return sum(
@@ -675,7 +694,6 @@ def seleccionar_alumno_dialogo(titulo):
             "No se encontró ese alumno en el grupo seleccionado."
         )
     return alumno
-
 
 
 
@@ -761,11 +779,6 @@ def agregar_grupo():
         # Recarga la pantalla para que el selector ya muestre el grupo nuevo
         mostrar_director()
         messagebox.showinfo("Grupo creado", f"Grupo {nombre_grupo} creado correctamente.")
-
-
-
-
-
 
 
 def vista_inicio_profesor():
@@ -885,10 +898,12 @@ def vista_asistencias_profesor():
             estado.get(),
             date.today()
         )
-        ejecutar_sql(
+        guardado = ejecutar_sql(
             "INSERT INTO asistencias (id_alumno,fecha,estado) VALUES (%s,%s,%s) ON DUPLICATE KEY UPDATE estado=VALUES(estado)",
             (alumno["id_alumno"], date.today(), estado.get())
         )
+        if guardado is not None:
+            registrar_evento_asistencia(alumno, estado.get())
 
         resultado.config(
             text=f"{alumno['nombre']}: {estado.get()} guardado."
@@ -1099,10 +1114,20 @@ def vista_conducta_profesor():
             return
         nivel = var_nivel.get()
         alumno["conducta"].append(f"{date.today()} | {nivel} | {descripcion} (registrado por profesor)")
-        ejecutar_sql(
+        id_reporte = ejecutar_sql(
             "INSERT INTO reportes (id_alumno, fecha, nivel, descripcion, registrado_por) VALUES (%s,%s,%s,%s,'Profesor')",
             (alumno["id_alumno"], date.today(), nivel, descripcion)
         )
+        if id_reporte is not None:
+            notificar_director_desde_docente(
+                nivel,
+                "Incidencia",
+                f"Incidencia {nivel.lower()} · {alumno['nombre']}",
+                f"Se registró una incidencia para {alumno['nombre']}: {descripcion}",
+                id_grupo=alumno.get("id_grupo") or grupo_docente_id,
+                id_alumno=alumno["id_alumno"],
+                clave_evento=f"incidencia_{id_reporte}"
+            )
         entrada_desc.delete(0, "end")
         mostrar_profesor("Conducta")  # recarga y ya aparece en la lista de abajo
 
@@ -1238,6 +1263,32 @@ def preparar_esquema_complementario():
         if not cursor.fetchone():
             cursor.execute("ALTER TABLE justificantes ADD COLUMN Ruta_evidencia VARCHAR(255) NULL")
 
+        # Centro de notificaciones: conserva avisos enviados por cualquier docente.
+        # Se crea automáticamente y no elimina ni modifica las 11 tablas existentes.
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS notificaciones (
+                id_notificacion BIGINT AUTO_INCREMENT PRIMARY KEY,
+                id_grupo INT NULL,
+                id_alumno INT NULL,
+                id_usuario_origen INT NULL,
+                nivel VARCHAR(12) NOT NULL DEFAULT 'Normal',
+                tipo VARCHAR(40) NOT NULL,
+                titulo VARCHAR(120) NOT NULL,
+                mensaje VARCHAR(500) NOT NULL,
+                clave_evento VARCHAR(160) NULL UNIQUE,
+                fecha_creacion DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                leida TINYINT(1) NOT NULL DEFAULT 0,
+                INDEX idx_notificaciones_fecha (fecha_creacion),
+                INDEX idx_notificaciones_leida (leida, nivel),
+                CONSTRAINT fk_notificaciones_grupo
+                    FOREIGN KEY (id_grupo) REFERENCES grupos(id_grupo),
+                CONSTRAINT fk_notificaciones_alumno
+                    FOREIGN KEY (id_alumno) REFERENCES alumnos(id_alumno),
+                CONSTRAINT fk_notificaciones_usuario
+                    FOREIGN KEY (id_usuario_origen) REFERENCES usuarios(id_usuario)
+            ) ENGINE=InnoDB
+        """)
+
         conexion.commit()
         return True
     except Error:
@@ -1258,8 +1309,8 @@ def conectar_bd():
     except Error as error:
         messagebox.showerror(
             "Conexión o actualización de MySQL",
-            "No se pudo preparar la base CRUD. Revisa que existan las 11 tablas "
-            "anteriores y que MySQL esté iniciado.\n\nDetalle: " + str(error)
+            "No se pudo preparar la base CRUD. Revisa que existan las 11 tablas actuales "
+            "y que MySQL esté iniciado. La tabla de notificaciones se crea automáticamente.\n\nDetalle: " + str(error)
         )
         return False
 
@@ -1362,14 +1413,16 @@ def obtener_alumnos():
     return grupos.get(grupo_actual, [])
 
 
-
-
 def limpiar_ventana():
     global area_contenido, tabla_alumnos_actual
+    global boton_notificaciones_header, etiqueta_notificaciones_dashboard, tabla_notificaciones_actual
     for widget in ventana.winfo_children():
         widget.destroy()
     area_contenido = None
     tabla_alumnos_actual = None
+    boton_notificaciones_header = None
+    etiqueta_notificaciones_dashboard = None
+    tabla_notificaciones_actual = None
 
 
 def obtener_grupos_disponibles():
@@ -1411,7 +1464,23 @@ def construir_panel(rol, titulo, opciones):
     tk.Label(
         lateral, text="SAT NEZA HQX\nControl escolar", bg=COLOR_AZUL_OSCURO,
         fg="#C5D1E0", font=(FUENTE_TEXTO, 9), justify="left"
-    ).pack(side="bottom", fill="x", padx=18, pady=18)
+    ).pack(side="bottom", fill="x", padx=18, pady=14)
+
+    tk.Button(
+        lateral,
+        text="↩  Cerrar sesión",
+        command=mostrar_login,
+        bg=COLOR_ROJO,
+        fg="white",
+        activebackground=COLOR_ROJO,
+        activeforeground="white",
+        font=(FUENTE_TEXTO, 10, "bold"),
+        relief="flat",
+        padx=16,
+        pady=11,
+        cursor="hand2",
+        anchor="w"
+    ).pack(side="bottom", fill="x", padx=10, pady=(8, 10))
 
     area_contenido = tk.Frame(cuerpo, bg=COLOR_FONDO)
     area_contenido.pack(side="left", fill="both", expand=True, padx=18, pady=16)
@@ -1459,6 +1528,10 @@ def crear_tabla(parent, columnas, anchos=None, altura=15):
     tabla.tag_configure("presente", foreground="#176B3A")
     tabla.tag_configure("retardo", foreground="#9A6700")
     tabla.tag_configure("falta", foreground="#B42318")
+    tabla.tag_configure("normal", foreground="#176B3A")
+    tabla.tag_configure("leve", foreground="#946200")
+    tabla.tag_configure("medio", foreground="#B7791F")
+    tabla.tag_configure("grave", foreground="#B42318")
     return tabla
 
 
@@ -1541,6 +1614,7 @@ def guardar_asistencia_seleccionada(estado):
         (alumno["id_alumno"], date.today(), estado)
     )
     if resultado is not None:
+        registrar_evento_asistencia(alumno, estado)
         recargar_vista_actual()
         messagebox.showinfo("Asistencia guardada", f"{alumno['nombre']}: {estado.lower()} registrado para {date.today()}.")
 
@@ -1645,6 +1719,15 @@ def abrir_formulario_justificante(alumno=None):
             (alumno["id_alumno"], fecha, motivo, ruta_evidencia_var["ruta"] or None)
         )
         if guardado is not None:
+            notificar_director_desde_docente(
+                "Normal",
+                "Justificante",
+                f"Justificante recibido · {alumno['nombre']}",
+                f"Se registró un justificante para {alumno['nombre']} con fecha {fecha}. Motivo: {motivo}",
+                id_grupo=alumno.get("id_grupo") or grupo_docente_id,
+                id_alumno=alumno["id_alumno"],
+                clave_evento=f"justificante_{guardado}"
+            )
             ventana_form.destroy()
             recargar_vista_actual()
             messagebox.showinfo("Justificante", f"Justificante guardado para {alumno['nombre']}.\nFecha: {fecha}\nMotivo: {motivo}")
@@ -1702,6 +1785,17 @@ def abrir_formulario_incidencia(alumno=None):
             (alumno["id_alumno"], date.today(), nivel.get(), texto, quien)
         )
         if ok is not None:
+            nivel_aviso = nivel.get()
+            titulo_aviso = f"Incidencia {nivel_aviso.lower()} · {alumno['nombre']}"
+            notificar_director_desde_docente(
+                nivel_aviso,
+                "Incidencia",
+                titulo_aviso,
+                f"Se registró una incidencia para {alumno['nombre']}: {texto}",
+                id_grupo=alumno.get("id_grupo") or grupo_docente_id,
+                id_alumno=alumno["id_alumno"],
+                clave_evento=f"incidencia_{ok}"
+            )
             ventana_form.destroy()
             recargar_vista_actual()
             messagebox.showinfo("Incidencia", "La incidencia se registró correctamente.")
@@ -1785,6 +1879,15 @@ def agregar_alumno():
             ejecutar_sql(
                 "INSERT INTO inscripciones (id_alumno, ciclo_escolar, fecha_inscripcion) VALUES (%s,%s,%s)",
                 (nuevo_id, f"{date.today().year}-{date.today().year + 1}", date.today())
+            )
+            notificar_director_desde_docente(
+                "Normal",
+                "Alumno",
+                f"Nuevo alumno registrado · {nombre}",
+                f"Se agregó a {nombre} {apellido_completo} con el número de lista {siguiente}.",
+                id_grupo=id_grupo,
+                id_alumno=nuevo_id,
+                clave_evento=f"nuevo_alumno_{nuevo_id}"
             )
             formulario.destroy()
             recargar_vista_actual()
@@ -2151,7 +2254,9 @@ def vista_tabla_alumnos(parent, mostrar_selector=True):
 
 
 def vista_inicio_director():
+    global etiqueta_notificaciones_dashboard
     parent = area_contenido
+    agregar_bienvenida(parent, "director")
     resumen = ejecutar_sql(
         "SELECT (SELECT COUNT(*) FROM alumnos WHERE estado='Activo') AS alumnos, "
         "(SELECT COUNT(*) FROM docentes) AS docentes",
@@ -2168,6 +2273,30 @@ def vista_inicio_director():
                  font=(FUENTE_TEXTO, 10, "bold")).pack(anchor="w")
         tk.Label(tarjeta, text=str(valor), bg=COLOR_PANEL, fg=COLOR_AZUL,
                  font=(FUENTE_TITULO, 23, "bold")).pack(anchor="w", pady=(4, 0))
+
+    # Cuarta tarjeta: abre el centro de notificaciones.
+    tarjeta_notificaciones = tk.Frame(
+        tarjetas, bg=COLOR_PANEL, padx=18, pady=12,
+        highlightbackground="#D5DFEA", highlightthickness=1, cursor="hand2"
+    )
+    tarjeta_notificaciones.pack(side="left", fill="x", expand=True, padx=(0, 10))
+    tk.Label(
+        tarjeta_notificaciones, text="Notificaciones", bg=COLOR_PANEL,
+        fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 10, "bold"), cursor="hand2"
+    ).pack(anchor="w")
+    etiqueta_notificaciones_dashboard = tk.Label(
+        tarjeta_notificaciones, text="0 nuevas", bg=COLOR_PANEL,
+        fg=COLOR_AZUL, font=(FUENTE_TITULO, 23, "bold"), cursor="hand2"
+    )
+    etiqueta_notificaciones_dashboard.pack(anchor="w", pady=(4, 0))
+    tk.Label(
+        tarjeta_notificaciones, text="Abrir centro de avisos", bg=COLOR_PANEL,
+        fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 8), cursor="hand2"
+    ).pack(anchor="w")
+    for widget in tarjeta_notificaciones.winfo_children() + [tarjeta_notificaciones]:
+        widget.bind("<Button-1>", lambda _evento: mostrar_director("Notificaciones"))
+
+    actualizar_boton_notificaciones()
 
     # La gestión y creación de cuentas docentes se encuentra únicamente
     # en el apartado "Grupos y docentes".
@@ -2936,6 +3065,7 @@ def mostrar_director(vista="Inicio"):
         ("Inicio / Asistencia", lambda: mostrar_director("Inicio")),
         ("Alumnos", lambda: mostrar_director("Alumnos")),
         ("Grupos y docentes", lambda: mostrar_director("Docentes")),
+        ("Notificaciones", lambda: mostrar_director("Notificaciones")),
         ("Reportes e incidencias", lambda: mostrar_director("Reportes e incidencias")),
         ("Justificantes", lambda: mostrar_director("Justificantes")),
         ("Cambiar contraseña", mostrar_cambiar_clave_director),
@@ -2945,6 +3075,7 @@ def mostrar_director(vista="Inicio"):
         "Inicio": "Panel general",
         "Alumnos": "Alumnos y control de asistencia",
         "Docentes": "Grupos y docentes asignados",
+        "Notificaciones": "Centro de notificaciones",
         "Reportes": "Reportes e incidencias escolares"
     }
     construir_panel("DIRECTIVO", titulos.get(vista, "Panel de control"), opciones)
@@ -2952,6 +3083,8 @@ def mostrar_director(vista="Inicio"):
         vista_tabla_alumnos(area_contenido, True) if vista == "Alumnos" else vista_inicio_director()
     elif vista == "Docentes":
         vista_grupos_docentes()
+    elif vista == "Notificaciones":
+        vista_notificaciones_director()
     elif vista == "Reportes":
         vista_reportes_director()
     elif vista == "Justificantes":
@@ -2993,6 +3126,8 @@ def mostrar_profesor(vista="Inicio"):
         "Incidencias": "Incidencias y conducta"
     }
     construir_panel("DOCENTE", titulos.get(vista, "Panel docente"), opciones)
+    if vista == "Inicio":
+        agregar_bienvenida(area_contenido, "docente", grupo_docente_nombre)
     if vista in ("Inicio", "Asistencias"):
         vista_tabla_alumnos(area_contenido, False)
     elif vista == "Justificantes":
@@ -3283,6 +3418,24 @@ def registrar_calificacion_desde_tabla(tabla):
         (id_alumno, nota, date.today())
     )
     if ok is not None:
+        if str(rol_actual or "").lower() == "profesor" and nota < 6:
+            filas_alumno = ejecutar_sql(
+                "SELECT numero_lista, nombre, apellido, id_grupo FROM alumnos WHERE id_alumno=%s",
+                (id_alumno,), True
+            )
+            if filas_alumno:
+                fila_alumno = filas_alumno[0]
+                nombre_completo = f"{fila_alumno['nombre']} {fila_alumno['apellido']}".strip()
+                notificar_director_desde_docente(
+                    "Leve",
+                    "Calificación",
+                    f"Calificación menor a 6 · {nombre_completo}",
+                    f"Se registró una calificación de {nota:g} para {nombre_completo} "
+                    f"(lista {fila_alumno['numero_lista']}).",
+                    id_grupo=fila_alumno["id_grupo"],
+                    id_alumno=id_alumno,
+                    clave_evento=f"calificacion_baja_{ok}"
+                )
         cargar_datos()
         mostrar_profesor("Calificaciones")
         messagebox.showinfo("Calificación", "La calificación se guardó correctamente.")
@@ -3423,6 +3576,404 @@ def ejecutar_sql(consulta, valores=(), obtener=False):
                 pass
 
 
+
+def obtener_resumen_notificaciones():
+    """Devuelve cantidad de avisos no leídos y prioridad máxima."""
+    filas = ejecutar_sql(
+        "SELECT COUNT(*) AS total, "
+        "COALESCE(MAX(CASE "
+        "WHEN UPPER(nivel)='GRAVE' THEN 3 "
+        "WHEN UPPER(nivel)='MEDIO' THEN 2 "
+        "WHEN UPPER(nivel)='LEVE' THEN 1 ELSE 0 END),0) AS prioridad "
+        "FROM notificaciones WHERE leida=0",
+        obtener=True
+    )
+    if not filas:
+        return 0, 0
+    return int(filas[0]["total"] or 0), int(filas[0]["prioridad"] or 0)
+
+
+def actualizar_boton_notificaciones():
+    """Cambia la campana según el aviso no leído de mayor prioridad."""
+    total, prioridad = obtener_resumen_notificaciones()
+    color = COLOR_VERDE
+    if prioridad in (1, 2):
+        color = "#D69E00"
+    elif prioridad >= 3:
+        color = COLOR_ROJO
+
+    try:
+        if boton_notificaciones_header is not None and boton_notificaciones_header.winfo_exists():
+            boton_notificaciones_header.configure(
+                text=f"🔔 {total}", bg=color, activebackground=color
+            )
+    except tk.TclError:
+        pass
+
+    try:
+        if etiqueta_notificaciones_dashboard is not None and etiqueta_notificaciones_dashboard.winfo_exists():
+            etiqueta_notificaciones_dashboard.configure(text=f"{total} nuevas")
+    except tk.TclError:
+        pass
+    return total, prioridad
+
+
+def guardar_notificacion(nivel, tipo, titulo, mensaje, id_grupo=None,
+                         id_alumno=None, id_usuario_origen=None, clave_evento=None):
+    """Guarda un aviso para que el Director lo consulte desde su panel."""
+    resultado = ejecutar_sql(
+        "INSERT INTO notificaciones "
+        "(id_grupo, id_alumno, id_usuario_origen, nivel, tipo, titulo, mensaje, clave_evento) "
+        "VALUES (%s,%s,%s,%s,%s,%s,%s,%s) "
+        "ON DUPLICATE KEY UPDATE id_notificacion=LAST_INSERT_ID(id_notificacion)",
+        (id_grupo, id_alumno, id_usuario_origen, nivel, tipo, titulo, mensaje, clave_evento)
+    )
+    actualizar_boton_notificaciones()
+    return resultado
+
+
+def notificar_director_desde_docente(nivel, tipo, titulo, mensaje,
+                                     id_grupo=None, id_alumno=None, clave_evento=None):
+    """Solo los eventos capturados por un docente generan avisos al Director."""
+    if str(rol_actual or "").strip().lower() != "profesor":
+        return None
+
+    actor = nombre_usuario_actual or "Docente"
+    grupo = grupo_docente_nombre or "Grupo sin identificar"
+    mensaje_final = f"{actor} · {grupo}: {mensaje}"
+    return guardar_notificacion(
+        nivel=nivel,
+        tipo=tipo,
+        titulo=titulo,
+        mensaje=mensaje_final,
+        id_grupo=id_grupo or grupo_docente_id,
+        id_alumno=id_alumno,
+        id_usuario_origen=usuario_actual_id,
+        clave_evento=clave_evento
+    )
+
+
+def registrar_resumen_asistencia_grupo(id_grupo):
+    """Al terminar la lista diaria, manda al Director un resumen del grupo."""
+    if str(rol_actual or "").strip().lower() != "profesor" or not id_grupo:
+        return
+
+    filas = ejecutar_sql(
+        "SELECT g.nombre AS grupo, "
+        "COUNT(a.id_alumno) AS total, "
+        "SUM(CASE WHEN s.id_asistencia IS NOT NULL THEN 1 ELSE 0 END) AS registrados, "
+        "SUM(CASE WHEN s.estado='Presente' THEN 1 ELSE 0 END) AS presentes, "
+        "SUM(CASE WHEN s.estado='Retardo' THEN 1 ELSE 0 END) AS retardos, "
+        "SUM(CASE WHEN s.estado='Falta' THEN 1 ELSE 0 END) AS faltas "
+        "FROM grupos g "
+        "LEFT JOIN alumnos a ON a.id_grupo=g.id_grupo AND a.estado='Activo' "
+        "LEFT JOIN asistencias s ON s.id_alumno=a.id_alumno AND s.fecha=%s "
+        "WHERE g.id_grupo=%s GROUP BY g.id_grupo, g.nombre",
+        (date.today(), id_grupo),
+        obtener=True
+    )
+    if not filas:
+        return
+
+    r = filas[0]
+    total = int(r["total"] or 0)
+    registrados = int(r["registrados"] or 0)
+    presentes = int(r["presentes"] or 0)
+    retardos = int(r["retardos"] or 0)
+    faltas = int(r["faltas"] or 0)
+
+    # Solo genera el resumen cuando todos los alumnos activos tienen un estado.
+    if total == 0 or registrados < total:
+        return
+
+    if faltas:
+        nivel = "Medio"
+    elif retardos:
+        nivel = "Leve"
+    else:
+        nivel = "Normal"
+
+    mensaje = (
+        f"Lista del grupo {r['grupo']} completada: {total} alumnos registrados. "
+        f"Presentes: {presentes}; retardos: {retardos}; faltas: {faltas}."
+    )
+    clave = f"resumen_asistencia_{id_grupo}_{date.today().strftime('%Y%m%d')}"
+    notificar_director_desde_docente(
+        nivel, "Asistencia", f"Asistencia diaria completada · {r['grupo']}",
+        mensaje, id_grupo=id_grupo, clave_evento=clave
+    )
+
+
+def registrar_evento_asistencia(alumno, estado):
+    """Notifica retardos/faltas y detecta ausencias repetidas."""
+    if str(rol_actual or "").strip().lower() != "profesor":
+        return
+    id_alumno = alumno.get("id_alumno")
+    id_grupo = alumno.get("id_grupo") or grupo_docente_id
+    nombre = alumno.get("nombre", "Alumno")
+    numero = alumno.get("numero_lista") or "—"
+    hoy = date.today()
+    estado_limpio = str(estado).strip()
+
+    if estado_limpio in ("Retardo", "Falta"):
+        clave = f"estado_{id_alumno}_{hoy.strftime('%Y%m%d')}_{estado_limpio.lower()}"
+        notificar_director_desde_docente(
+            "Leve",
+            "Asistencia",
+            f"{estado_limpio} registrado · {nombre}",
+            f"Se registró {estado_limpio.lower()} para {nombre} (lista {numero}) el {hoy}.",
+            id_grupo=id_grupo,
+            id_alumno=id_alumno,
+            clave_evento=clave
+        )
+
+    if estado_limpio == "Falta":
+        conteo = ejecutar_sql(
+            "SELECT COUNT(*) AS total FROM asistencias "
+            "WHERE id_alumno=%s AND estado='Falta' "
+            "AND fecha >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)",
+            (id_alumno,),
+            obtener=True
+        )
+        faltas_30_dias = int(conteo[0]["total"] or 0) if conteo else 0
+        if faltas_30_dias >= 3:
+            nivel = "Grave" if faltas_30_dias >= 5 else "Medio"
+            clave = f"ausencias_repetidas_{id_alumno}_{hoy.strftime('%Y%m%d')}"
+            notificar_director_desde_docente(
+                nivel,
+                "Ausencias",
+                f"Ausencias repetidas · {nombre}",
+                f"{nombre} (lista {numero}) acumula {faltas_30_dias} faltas en los últimos 30 días. Se recomienda revisar el caso.",
+                id_grupo=id_grupo,
+                id_alumno=id_alumno,
+                clave_evento=clave
+            )
+
+    registrar_resumen_asistencia_grupo(id_grupo)
+
+
+def agregar_bienvenida(parent, tipo, grupo=None):
+    """Muestra 40 saludos aleatorios para Dirección y 40 para Docentes."""
+    nombre = nombre_usuario_actual or ("Director" if tipo == "director" else "Docente")
+    grupo_texto = grupo or grupo_docente_nombre or "tu grupo"
+
+    if tipo == "director":
+        mensajes = (
+            f"¡Hola, {nombre}! Un nuevo día es una oportunidad para fortalecer el trabajo de toda la comunidad escolar.",
+            f"¡Buen día, {nombre}! Tu liderazgo ayuda a que cada grupo avance con organización y compromiso.",
+            f"¡Bienvenido de nuevo, {nombre}! Hoy tienes una nueva oportunidad para impulsar una escuela mejor.",
+            f"¡Hola, {nombre}! Cada decisión tomada con responsabilidad contribuye al bienestar de nuestros alumnos.",
+            f"¡Excelente día, {nombre}! La coordinación y el diálogo son la base de una comunidad escolar fuerte.",
+            f"¡Qué gusto tenerte de vuelta, {nombre}! La actividad de los seis grupos está lista para tu seguimiento.",
+            f"¡Buen día, {nombre}! Tu panel reúne la información necesaria para acompañar el trabajo docente.",
+            f"¡Hola, {nombre}! Detrás de cada registro hay estudiantes, familias y docentes que cuentan con tu apoyo.",
+            f"¡Que tengas una jornada productiva, {nombre}! Hoy puedes reconocer avances y atender nuevas necesidades.",
+            f"¡Bienvenido, {nombre}! La organización escolar también se construye con atención a los pequeños detalles.",
+            f"¡Hola, {nombre}! Tu compromiso con la educación deja huella en el presente y futuro de los alumnos.",
+            f"¡Buen día, {nombre}! Revisa la actividad de los grupos y continúa guiando con respeto y responsabilidad.",
+            f"¡Un nuevo comienzo, {nombre}! Cada reporte puede convertirse en una oportunidad para mejorar.",
+            f"¡Hola, {nombre}! Gracias por mantener el rumbo y promover un ambiente escolar respetuoso.",
+            f"¡Que hoy sea un gran día, {nombre}! Tu trabajo ayuda a que docentes y alumnos cuenten con mejores condiciones.",
+            f"¡Bienvenido al panel de Dirección, {nombre}! La información de asistencia y seguimiento está a tu alcance.",
+            f"¡Buen día, {nombre}! Escuchar, orientar y dar seguimiento también son formas de transformar la educación.",
+            f"¡Hola, {nombre}! Cada grupo tiene sus propios logros; hoy es un buen momento para conocerlos y apoyarlos.",
+            f"¡Te deseamos una excelente jornada, {nombre}! Tu coordinación fortalece el trabajo de todo el plantel.",
+            f"¡Bienvenido de nuevo, {nombre}! Mantener una comunicación clara ayuda a resolver situaciones a tiempo.",
+            f"¡Hola, {nombre}! La constancia en la organización escolar hace posible alcanzar grandes objetivos.",
+            f"¡Buen día, {nombre}! Hoy puedes impulsar acuerdos que favorezcan el aprendizaje y la convivencia.",
+            f"¡Que tengas una jornada llena de buenos resultados, {nombre}! Tu acompañamiento es valioso para cada docente.",
+            f"¡Hola, {nombre}! Cada asistencia registrada representa un paso más en el seguimiento de nuestros estudiantes.",
+            f"¡Bienvenido, {nombre}! Consulta los avisos, reconoce los avances y atiende cada situación con criterio.",
+            f"¡Excelente inicio de día, {nombre}! Una dirección cercana construye confianza en toda la comunidad.",
+            f"¡Hola, {nombre}! Tu dedicación permite que la escuela avance con orden, atención y sentido humano.",
+            f"¡Buen día, {nombre}! Hoy es una nueva oportunidad para fortalecer la colaboración entre los seis grupos.",
+            f"¡Que tengas un día positivo, {nombre}! La prevención y el seguimiento oportuno hacen la diferencia.",
+            f"¡Bienvenido al sistema, {nombre}! Tu panel está listo para acompañar las actividades escolares de hoy.",
+            f"¡Hola, {nombre}! La educación mejora cuando cada integrante de la escuela trabaja con un propósito común.",
+            f"¡Buen día, {nombre}! Tu labor administrativa también contribuye directamente al aprendizaje de los alumnos.",
+            f"¡Te damos la bienvenida, {nombre}! Hoy puedes convertir la información del sistema en acciones de apoyo.",
+            f"¡Hola, {nombre}! La atención a docentes, estudiantes y familias fortalece nuestra comunidad.",
+            f"¡Que sea una jornada provechosa, {nombre}! Cada avance merece reconocimiento y cada dificultad, seguimiento.",
+            f"¡Buen día, {nombre}! Mantén la mirada en lo importante: el bienestar y aprendizaje de nuestros alumnos.",
+            f"¡Hola, {nombre}! Tu compromiso diario ayuda a que cada grupo se sienta acompañado y organizado.",
+            f"¡Bienvenido de nuevo, {nombre}! Hoy puedes promover soluciones con diálogo, respeto y responsabilidad.",
+            f"¡Excelente día, {nombre}! La coordinación escolar convierte los esfuerzos individuales en logros compartidos.",
+            f"¡Hola, {nombre}! Gracias por impulsar una escuela donde aprender y convivir sea una tarea de todos."
+        )
+    else:
+        mensajes = (
+            f"¡Hola, {nombre}! Te damos la bienvenida. Tu grupo {grupo_texto} está listo para comenzar un nuevo día de aprendizaje.",
+            f"¡Buen día, {nombre}! Cada alumno de {grupo_texto} tiene algo valioso que aprender y compartir hoy.",
+            f"¡Excelente jornada, {nombre}! Tu paciencia y dedicación pueden convertir cada clase de {grupo_texto} en una gran experiencia.",
+            f"¡Bienvenido, {nombre}! Gracias por acompañar con compromiso a los estudiantes de {grupo_texto}.",
+            f"¡Hola, {nombre}! Hoy es una nueva oportunidad para despertar la curiosidad y confianza de tu grupo {grupo_texto}.",
+            f"¡Que tengas un gran día, {nombre}! Cada pequeño avance de tus alumnos de {grupo_texto} merece reconocimiento.",
+            f"¡Buen inicio de jornada, {nombre}! Tu trabajo en {grupo_texto} ayuda a construir futuros con más oportunidades.",
+            f"¡Hola, {nombre}! Una palabra de ánimo puede hacer una gran diferencia en el día de un alumno de {grupo_texto}.",
+            f"¡Bienvenido a tu espacio docente, {nombre}! Organiza la asistencia y disfruta el aprendizaje con {grupo_texto}.",
+            f"¡Excelente día, {nombre}! Enseñar también es escuchar, orientar y descubrir el talento de cada estudiante.",
+            f"¡Hola, {nombre}! Tu grupo {grupo_texto} cuenta contigo para aprender con respeto, entusiasmo y confianza.",
+            f"¡Buen día, {nombre}! La constancia de hoy se convierte en los logros de mañana para tus alumnos.",
+            f"¡Que tengas una jornada inspiradora, {nombre}! Cada clase es una oportunidad para dejar una huella positiva.",
+            f"¡Hola, {nombre}! Gracias por hacer de {grupo_texto} un espacio donde todos pueden participar y aprender.",
+            f"¡Bienvenido, {nombre}! Tu dedicación ayuda a que cada estudiante de {grupo_texto} se sienta tomado en cuenta.",
+            f"¡Buen inicio de día, {nombre}! Revisa la asistencia y continúa guiando a tu grupo con entusiasmo.",
+            f"¡Hola, {nombre}! Recuerda que enseñar con respeto y paciencia también fortalece la confianza de tus alumnos.",
+            f"¡Excelente jornada, {nombre}! Los retos de {grupo_texto} pueden convertirse en oportunidades para crecer juntos.",
+            f"¡Buen día, {nombre}! Tu creatividad puede hacer que hoy un concepto difícil se convierta en un gran descubrimiento.",
+            f"¡Hola, {nombre}! Cada alumno aprende a su ritmo; tu acompañamiento hace que el camino sea más seguro.",
+            f"¡Bienvenido de nuevo, {nombre}! Tu grupo {grupo_texto} tiene nuevas metas y tú puedes ayudar a alcanzarlas.",
+            f"¡Que tengas un día lleno de aprendizajes, {nombre}! Reconoce el esfuerzo, no solamente el resultado.",
+            f"¡Hola, {nombre}! La confianza que construyes en el aula ayuda a tus alumnos a atreverse a aprender.",
+            f"¡Buen día, {nombre}! Gracias por registrar y acompañar el progreso de cada estudiante de {grupo_texto}.",
+            f"¡Excelente inicio, {nombre}! Una clase con respeto, participación y curiosidad puede cambiar el día de todos.",
+            f"¡Hola, {nombre}! Tu labor va más allá de enseñar: también inspiras, orientas y acompañas a {grupo_texto}.",
+            f"¡Bienvenido, {nombre}! Hoy es una buena ocasión para reconocer el esfuerzo y la responsabilidad de tus alumnos.",
+            f"¡Que tengas una jornada tranquila y productiva, {nombre}! Tu organización facilita el trabajo de {grupo_texto}.",
+            f"¡Hola, {nombre}! Cada asistencia y cada actividad registrada ayudan a dar seguimiento a tus estudiantes.",
+            f"¡Buen día, {nombre}! Tu ejemplo de respeto puede fortalecer la convivencia dentro y fuera del aula.",
+            f"¡Excelente día, {nombre}! Sigue motivando a {grupo_texto} a preguntar, participar y confiar en sus capacidades.",
+            f"¡Hola, {nombre}! Los grandes aprendizajes comienzan con pequeños pasos y con alguien que cree en sus alumnos.",
+            f"¡Bienvenido a tu panel, {nombre}! Desde aquí puedes organizar la asistencia y atender las necesidades de {grupo_texto}.",
+            f"¡Buen inicio de jornada, {nombre}! Tu compromiso hace que cada estudiante tenga una oportunidad para avanzar.",
+            f"¡Hola, {nombre}! La empatía y la firmeza pueden convivir; ambas ayudan a crear un buen ambiente en {grupo_texto}.",
+            f"¡Que hoy sea un día especial, {nombre}! Celebra las preguntas, los intentos y los progresos de tus alumnos.",
+            f"¡Buen día, {nombre}! Tu acompañamiento puede ayudar a que un estudiante encuentre confianza para seguir aprendiendo.",
+            f"¡Hola, {nombre}! Gracias por cuidar la asistencia, la convivencia y el aprendizaje de tu grupo {grupo_texto}.",
+            f"¡Excelente jornada, {nombre}! Cada día en el aula es una oportunidad para construir recuerdos y conocimientos.",
+            f"¡Bienvenido, {nombre}! Que hoy no falten la paciencia, la curiosidad y las ganas de aprender en {grupo_texto}."
+        )
+
+    texto = random.choice(mensajes)
+
+    banner = tk.Frame(parent, bg="#EAF1F8", padx=16, pady=10)
+    banner.pack(fill="x", pady=(0, 12))
+    tk.Label(
+        banner, text=texto, bg="#EAF1F8", fg=COLOR_AZUL,
+        font=(FUENTE_TEXTO, 11, "bold"), anchor="w", justify="left",
+        wraplength=1000
+    ).pack(fill="x")
+
+
+
+def consultar_notificaciones():
+    return ejecutar_sql(
+        "SELECT n.id_notificacion, n.fecha_creacion, n.nivel, n.tipo, n.titulo, "
+        "n.mensaje, n.leida, COALESCE(g.nombre,'—') AS grupo, "
+        "CASE WHEN a.id_alumno IS NULL THEN '—' "
+        "ELSE CONCAT(a.numero_lista, '. ', a.nombre, ' ', a.apellido) END AS alumno "
+        "FROM notificaciones n "
+        "LEFT JOIN grupos g ON g.id_grupo=n.id_grupo "
+        "LEFT JOIN alumnos a ON a.id_alumno=n.id_alumno "
+        "ORDER BY n.fecha_creacion DESC, n.id_notificacion DESC LIMIT 250",
+        obtener=True
+    ) or []
+
+
+def refrescar_tabla_notificaciones_sin_reconstruir():
+    """Actualiza la tabla de notificaciones sin reconstruir la ventana."""
+    if tabla_notificaciones_actual is None or not tabla_notificaciones_actual.winfo_exists():
+        return
+    filas = consultar_notificaciones()
+    ids = set()
+    for indice, fila in enumerate(filas):
+        iid = str(fila["id_notificacion"])
+        ids.add(iid)
+        estado = "Leída" if int(fila["leida"] or 0) else "Nueva"
+        fecha = fila["fecha_creacion"].strftime("%d/%m/%Y %H:%M") if fila["fecha_creacion"] else ""
+        nivel = str(fila["nivel"] or "Normal")
+        tag = nivel.lower() if nivel.lower() in ("normal", "leve", "medio", "grave") else ("par" if indice % 2 == 0 else "impar")
+        valores = (fecha, nivel, fila["grupo"], fila["alumno"], fila["titulo"], estado)
+        if tabla_notificaciones_actual.exists(iid):
+            tabla_notificaciones_actual.item(iid, values=valores, tags=(tag,))
+        else:
+            tabla_notificaciones_actual.insert("", "end", iid=iid, values=valores, tags=(tag,))
+    for iid in tabla_notificaciones_actual.get_children():
+        if iid not in ids:
+            tabla_notificaciones_actual.delete(iid)
+
+
+def vista_notificaciones_director():
+    """Centro de notificaciones para el Director."""
+    global tabla_notificaciones_actual
+    parent = area_contenido
+
+    total, prioridad = obtener_resumen_notificaciones()
+    tk.Label(
+        parent,
+        text="Avisos enviados por los docentes y actividad de los grupos.",
+        bg=COLOR_FONDO, fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 10)
+    ).pack(anchor="w", pady=(0, 8))
+
+    resumen = tk.Frame(parent, bg=COLOR_PANEL, padx=14, pady=10)
+    resumen.pack(fill="x")
+    color = COLOR_VERDE if prioridad == 0 else ("#D69E00" if prioridad < 3 else COLOR_ROJO)
+    tk.Label(resumen, text=f"🔔  {total} notificaciones nuevas",
+             bg=COLOR_PANEL, fg=color, font=(FUENTE_TEXTO, 13, "bold")).pack(anchor="w")
+    tk.Label(resumen, text="Verde: normal · Amarillo: leve/medio · Rojo: grave",
+             bg=COLOR_PANEL, fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 9)).pack(anchor="w", pady=(3, 0))
+
+    barra = tk.Frame(parent, bg=COLOR_FONDO)
+    barra.pack(fill="x", pady=(10, 4))
+
+    tabla = crear_tabla(
+        parent,
+        ("Fecha", "Nivel", "Grupo", "Alumno", "Notificación", "Estado"),
+        (135, 85, 70, 220, 250, 85),
+        13
+    )
+    tabla_notificaciones_actual = tabla
+
+    detalle = tk.Label(
+        parent, text="Selecciona una notificación para consultar su descripción.",
+        bg=COLOR_PANEL, fg=COLOR_TEXTO, justify="left",
+        anchor="w", wraplength=900, padx=12, pady=10
+    )
+    detalle.pack(fill="x", pady=(4, 7))
+
+    filas = consultar_notificaciones()
+    for fila in filas:
+        iid = str(fila["id_notificacion"])
+        fecha = fila["fecha_creacion"].strftime("%d/%m/%Y %H:%M") if fila["fecha_creacion"] else ""
+        nivel = str(fila["nivel"] or "Normal")
+        estado = "Leída" if int(fila["leida"] or 0) else "Nueva"
+        tag = nivel.lower() if nivel.lower() in ("normal", "leve", "medio", "grave") else "par"
+        tabla.insert("", "end", iid=iid, values=(
+            fecha, nivel, fila["grupo"], fila["alumno"], fila["titulo"], estado
+        ), tags=(tag,))
+
+    def mostrar_detalle(_evento=None):
+        seleccionado = tabla.selection()
+        if not seleccionado:
+            return
+        filas_actuales = consultar_notificaciones()
+        for fila in filas_actuales:
+            if str(fila["id_notificacion"]) == seleccionado[0]:
+                detalle.config(text=f"{fila['titulo']}\n{fila['mensaje']}")
+                return
+
+    tabla.bind("<<TreeviewSelect>>", mostrar_detalle)
+
+    def marcar_seleccionada():
+        seleccion = tabla.selection()
+        if not seleccion:
+            messagebox.showwarning("Notificaciones", "Selecciona una notificación.")
+            return
+        ejecutar_sql(
+            "UPDATE notificaciones SET leida=1 WHERE id_notificacion=%s",
+            (int(seleccion[0]),)
+        )
+        mostrar_director("Notificaciones")
+
+    def marcar_todas():
+        ejecutar_sql("UPDATE notificaciones SET leida=1 WHERE leida=0")
+        mostrar_director("Notificaciones")
+
+    crear_boton(barra, "Marcar seleccionada como leída", marcar_seleccionada, COLOR_AZUL).pack(side="left", padx=(0, 7))
+    crear_boton(barra, "Marcar todas como leídas", marcar_todas, COLOR_VERDE).pack(side="left", padx=(0, 7))
+    crear_boton(barra, "Actualizar", lambda: mostrar_director("Notificaciones"), COLOR_AZUL_OSCURO).pack(side="left")
+
+
 def refrescar_tabla_alumnos_sin_reconstruir():
     """Actualiza las filas existentes sin destruir ni volver a dibujar la pantalla."""
     if tabla_alumnos_actual is None or not tabla_alumnos_actual.winfo_exists():
@@ -3470,9 +4021,12 @@ def programar_actualizacion_automatica():
     """Sincroniza MySQL cada 8 segundos sin reconstruir la interfaz."""
     try:
         if usuario_actual_id is not None and conexion and conexion.is_connected():
+            actualizar_boton_notificaciones()
             if cargar_datos() and vista_actual in ("Inicio", "Alumnos", "Asistencias"):
                 # Solo se modifican los datos de la tabla; no se destruyen widgets.
                 refrescar_tabla_alumnos_sin_reconstruir()
+            elif vista_actual == "Notificaciones":
+                refrescar_tabla_notificaciones_sin_reconstruir()
     except (Error, tk.TclError):
         pass
     finally:
@@ -3485,8 +4039,10 @@ def programar_actualizacion_automatica():
 def mostrar_login():
     """Inicio de sesión: MySQL identifica el rol y el grupo del profesor."""
     global usuario_actual_id, rol_actual, grupo_docente_id, grupo_docente_nombre, grupo_actual
+    global nombre_usuario_actual
     usuario_actual_id = None
     rol_actual = None
+    nombre_usuario_actual = None
     grupo_docente_id = None
     grupo_docente_nombre = None
     limpiar_ventana()
@@ -3543,6 +4099,7 @@ def mostrar_login():
 
     def ingresar():
         global usuario_actual_id, rol_actual, grupo_docente_id, grupo_docente_nombre, grupo_actual
+        global nombre_usuario_actual
         usuario = entrada_usuario.get().strip()
         clave = entrada_clave.get()
         if not usuario or not clave:
@@ -3565,11 +4122,21 @@ def mostrar_login():
             if not director or director[0]["id_usuario"] != id_usuario:
                 messagebox.showerror("Acceso denegado", "Esta cuenta no es el Director autorizado.")
                 return
+            perfil = ejecutar_sql(
+                "SELECT nombre, apellido FROM directores WHERE id_usuario=%s",
+                (id_usuario,), True
+            )
+            if perfil:
+                nombre_usuario_actual = " ".join(
+                    p for p in (perfil[0]["nombre"] or "", perfil[0]["apellido"] or "") if p
+                ).strip() or usuario
+            else:
+                nombre_usuario_actual = usuario
             destino = mostrar_director
         elif rol == "profesor":
             docente = ejecutar_sql(
-                "SELECT d.id_grupo, g.nombre AS grupo FROM docentes d "
-                "INNER JOIN grupos g ON g.id_grupo=d.id_grupo "
+                "SELECT d.id_grupo, g.nombre AS grupo, d.nombre, d.apellido "
+                "FROM docentes d INNER JOIN grupos g ON g.id_grupo=d.id_grupo "
                 "WHERE d.id_usuario=%s", (id_usuario,), True
             )
             if not docente or docente[0]["id_grupo"] is None:
@@ -3578,6 +4145,9 @@ def mostrar_login():
             grupo_docente_id = docente[0]["id_grupo"]
             grupo_docente_nombre = docente[0]["grupo"]
             grupo_actual = grupo_docente_nombre
+            nombre_usuario_actual = " ".join(
+                p for p in (docente[0]["nombre"] or "", docente[0]["apellido"] or "") if p
+            ).strip() or usuario
             destino = mostrar_profesor
         else:
             messagebox.showerror("Acceso denegado", "La cuenta no tiene un rol autorizado.")
