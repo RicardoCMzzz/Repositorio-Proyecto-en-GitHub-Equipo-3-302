@@ -56,6 +56,8 @@ CREATE TABLE alumnos (
     Matricula VARCHAR(30) NULL UNIQUE,
     Nombre VARCHAR(40),
     Apellido VARCHAR(80),
+    Nombre_tutor VARCHAR(100) NULL,
+    Telefono_tutor VARCHAR(20) NULL,
     Id_grupo INT NOT NULL,
     Fecha_ingreso DATE NOT NULL,
     Estado VARCHAR(20) NOT NULL,
@@ -111,7 +113,19 @@ CREATE TABLE inscripciones (
     Fecha_inscripcion DATE NOT NULL,
     FOREIGN KEY (id_alumno)
     REFERENCES alumnos(id_alumno)
-); '''
+
+CREATE TABLE IF NOT EXISTS cartas_compromisos (
+id_carta BIGINT AUTO_INCREMENT PRIMARY KEY,
+id_alumno INT NOT NULL,
+id_reporte INT NULL,
+motivo_generacion VARCHAR(100) NOT NULL,
+motivo_marcado VARCHAR(100) NOT  NULL,
+fecha_generacion DATE NOT NULL,
+ruta_archivo VARCHAR(255) NULL,
+CONSTRAINT fk_carta_alumno
+FOREIGN KEY (id_alumno) REFERENCES alumnos(id_alumno),
+CONSTRAINT fk_carta_reporte
+FOREIGN KEY (id_reporte) REFERENCES reportes(id_reporte)) ENGINE=InnoDB '''
 
 
 
@@ -128,16 +142,109 @@ import os
 import json
 import random
 
-COLOR_FONDO = "#0B1726"
-COLOR_PANEL = "#FFFFFF"
-COLOR_AZUL = "#171C5D"
-COLOR_AZUL_OSCURO = "#10243A"
-COLOR_DORADO = "#B8D8F0"
-COLOR_TEXTO = "#203449"
-COLOR_SUAVE = "#667085"
-COLOR_VERDE = "#2E7D32"
-COLOR_ROJO = "#B71C1C"
-COLOR_AMARILLO = "#DCEAF5"
+# ===== TEMAS CLARO Y OSCURO =====
+PALETAS_TEMA = {
+    "oscuro": {
+        "fondo": "#0B1726", "panel": "#14263A", "azul": "#7FA7E8",
+        "azul_oscuro": "#071522", "dorado": "#B8D8F0", "texto": "#E7EEF6",
+        "suave": "#A7B6C7", "verde": "#2E7D32", "rojo": "#B71C1C",
+        "amarillo": "#DCEAF5", "borde": "#31465D", "tabla_par": "#1B3045",
+        "campo": "#0F2032"
+    },
+    "claro": {
+        "fondo": "#EEF3F8", "panel": "#FFFFFF", "azul": "#171C5D",
+        "azul_oscuro": "#10243A", "dorado": "#B8D8F0", "texto": "#203449",
+        "suave": "#667085", "verde": "#2E7D32", "rojo": "#B71C1C",
+        "amarillo": "#DCEAF5", "borde": "#D5DFEA", "tabla_par": "#EAF1F8",
+        "campo": "#FFFFFF"
+    }
+}
+ARCHIVO_PREFERENCIA_TEMA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "preferencia_tema.json")
+MODO_OSCURO = True
+
+
+def cargar_preferencia_tema():
+    global MODO_OSCURO
+    try:
+        if os.path.exists(ARCHIVO_PREFERENCIA_TEMA):
+            with open(ARCHIVO_PREFERENCIA_TEMA, "r", encoding="utf-8") as archivo:
+                MODO_OSCURO = bool(json.load(archivo).get("oscuro", True))
+    except (OSError, ValueError, TypeError):
+        MODO_OSCURO = True
+
+
+def aplicar_paleta_tema():
+    global COLOR_FONDO, COLOR_PANEL, COLOR_AZUL, COLOR_AZUL_OSCURO
+    global COLOR_DORADO, COLOR_TEXTO, COLOR_SUAVE, COLOR_VERDE, COLOR_ROJO
+    global COLOR_AMARILLO, COLOR_BORDE, COLOR_TABLA_PAR, COLOR_CAMPO
+    paleta = PALETAS_TEMA["oscuro" if MODO_OSCURO else "claro"]
+    COLOR_FONDO = paleta["fondo"]
+    COLOR_PANEL = paleta["panel"]
+    COLOR_AZUL = paleta["azul"]
+    COLOR_AZUL_OSCURO = paleta["azul_oscuro"]
+    COLOR_DORADO = paleta["dorado"]
+    COLOR_TEXTO = paleta["texto"]
+    COLOR_SUAVE = paleta["suave"]
+    COLOR_VERDE = paleta["verde"]
+    COLOR_ROJO = paleta["rojo"]
+    COLOR_AMARILLO = paleta["amarillo"]
+    COLOR_BORDE = paleta["borde"]
+    COLOR_TABLA_PAR = paleta["tabla_par"]
+    COLOR_CAMPO = paleta["campo"]
+
+
+cargar_preferencia_tema()
+aplicar_paleta_tema()
+
+
+def guardar_preferencia_tema():
+    try:
+        with open(ARCHIVO_PREFERENCIA_TEMA, "w", encoding="utf-8") as archivo:
+            json.dump({"oscuro": MODO_OSCURO}, archivo, ensure_ascii=False, indent=2)
+    except OSError:
+        pass
+
+
+def alternar_tema():
+    """Cambia el tema y vuelve a dibujar la pantalla del usuario actual."""
+    global MODO_OSCURO
+    MODO_OSCURO = not MODO_OSCURO
+    aplicar_paleta_tema()
+    guardar_preferencia_tema()
+    ventana.configure(bg=COLOR_FONDO)
+    if usuario_actual_id is not None:
+        if str(rol_actual or "").lower() == "directivo":
+            mostrar_director(vista_actual)
+        else:
+            mostrar_profesor(vista_actual)
+    else:
+        mostrar_login()
+
+
+def aplicar_tema_widgets(parent):
+    """Ajusta colores fijos de vistas antiguas al tema seleccionado."""
+    fondos_claros = {"white", "#fff", "#ffffff", "#f2f4f7", "#eef3f8", "#eaf1f8", "#f8fafc"}
+    textos_oscuros = {"#203449", "#0b2a4a", "#667085", "#6b7a8f"}
+    for widget in parent.winfo_children():
+        try:
+            fondo_original = str(widget.cget("bg")).lower()
+            if MODO_OSCURO and fondo_original in fondos_claros:
+                nuevo_fondo = "#1B3045" if fondo_original in ("#f2f4f7", "#eaf1f8") else COLOR_PANEL
+                widget.configure(bg=nuevo_fondo)
+                try:
+                    if str(widget.cget("fg")).lower() == "white":
+                        widget.configure(fg=COLOR_TEXTO)
+                except tk.TclError:
+                    pass
+            try:
+                frente = str(widget.cget("fg")).lower()
+                if MODO_OSCURO and frente in textos_oscuros:
+                    widget.configure(fg=COLOR_SUAVE if frente in ("#667085", "#6b7a8f") else COLOR_TEXTO)
+            except tk.TclError:
+                pass
+        except tk.TclError:
+            pass
+        aplicar_tema_widgets(widget)
 
 def crear_burbuja_roja(parent, texto, comando):
     burbuja = tk.Canvas(parent, width=150, height=38, bg=COLOR_AZUL_OSCURO, highlightthickness=0, cursor="hand2")
@@ -463,6 +570,21 @@ def mostrar_encabezado(titulo, rol):
 
     global boton_notificaciones_header
     boton_notificaciones_header = None
+    boton_tema = tk.Button(
+        barra,
+        text="☀ Modo claro" if MODO_OSCURO else "☾ Modo oscuro",
+        command=alternar_tema,
+        bg=COLOR_AZUL_OSCURO,
+        fg="white",
+        activebackground=COLOR_AZUL,
+        activeforeground="white",
+        font=(FUENTE_TEXTO, 9, "bold"),
+        relief="flat",
+        padx=12,
+        pady=7,
+        cursor="hand2"
+    )
+    boton_tema.pack(side="right", padx=(8, 2))
     if str(rol).strip().upper() in ("DIRECTIVO", "DIRECTOR"):
         boton_notificaciones_header = tk.Button(
             barra,
@@ -1189,6 +1311,21 @@ def preparar_esquema_complementario():
         if apellido_col and int(apellido_col["CHARACTER_MAXIMUM_LENGTH"] or 0) < 80:
             cursor.execute("ALTER TABLE alumnos MODIFY COLUMN apellido VARCHAR(80) NULL")
 
+        # Datos de contacto familiar: se agregan sin borrar ni alterar alumnos existentes.
+        cursor.execute(
+            "SELECT COLUMN_NAME FROM information_schema.columns "
+            "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='alumnos' AND COLUMN_NAME='nombre_tutor'"
+        )
+        if not cursor.fetchone():
+            cursor.execute("ALTER TABLE alumnos ADD COLUMN nombre_tutor VARCHAR(100) NULL AFTER apellido")
+
+        cursor.execute(
+            "SELECT COLUMN_NAME FROM information_schema.columns "
+            "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='alumnos' AND COLUMN_NAME='telefono_tutor'"
+        )
+        if not cursor.fetchone():
+            cursor.execute("ALTER TABLE alumnos ADD COLUMN telefono_tutor VARCHAR(20) NULL AFTER nombre_tutor")
+
         # Completar números de lista faltantes y corregir duplicados existentes por grupo.
         cursor.execute(
             "SELECT id_alumno, id_grupo, numero_lista FROM alumnos "
@@ -1314,10 +1451,12 @@ def conectar_bd():
         return False
 
 
-def crear_alumno(nombre, numero_lista=None, id_grupo=None, apellido=""):
+def crear_alumno(nombre, numero_lista=None, id_grupo=None, apellido="", nombre_tutor="", telefono_tutor=""):
     return {
         "nombre": nombre,
         "apellido": apellido,
+        "nombre_tutor": nombre_tutor or "",
+        "telefono_tutor": telefono_tutor or "",
         "numero_lista": numero_lista,
         "id_grupo": id_grupo,
         "asistencia": {},
@@ -1342,7 +1481,7 @@ def cargar_datos():
         mapa_grupos[fila["id_grupo"]] = fila["nombre"]
 
     alumnos = ejecutar_sql(
-        "SELECT id_alumno, numero_lista, nombre, apellido, id_grupo "
+        "SELECT id_alumno, numero_lista, nombre, apellido, nombre_tutor, telefono_tutor, id_grupo "
         "FROM alumnos WHERE estado='Activo' "
         "ORDER BY id_grupo, numero_lista, apellido, nombre",
         obtener=True
@@ -1360,7 +1499,9 @@ def cargar_datos():
             nombre_completo,
             fila["numero_lista"],
             fila["id_grupo"],
-            fila["apellido"] or ""
+            fila["apellido"] or "",
+            fila.get("nombre_tutor") or "",
+            fila.get("telefono_tutor") or ""
         )
         alumno["id_alumno"] = fila["id_alumno"]
         nombre_grupo = mapa_grupos.get(fila["id_grupo"])
@@ -1498,7 +1639,7 @@ def crear_tabla(parent, columnas, anchos=None, altura=15):
         pass
     estilo.configure(
         "Treeview", rowheight=29, font=(FUENTE_TEXTO, 10),
-        background="white", fieldbackground="white", foreground=COLOR_TEXTO
+        background=COLOR_PANEL, fieldbackground=COLOR_PANEL, foreground=COLOR_TEXTO
     )
     estilo.configure(
         "Treeview.Heading", font=(FUENTE_TEXTO, 10, "bold"),
@@ -1522,8 +1663,8 @@ def crear_tabla(parent, columnas, anchos=None, altura=15):
     barra_x.grid(row=1, column=0, sticky="ew")
     marco.grid_rowconfigure(0, weight=1)
     marco.grid_columnconfigure(0, weight=1)
-    tabla.tag_configure("par", background="#EAF1F8")
-    tabla.tag_configure("impar", background="white")
+    tabla.tag_configure("par", background=COLOR_TABLA_PAR)
+    tabla.tag_configure("impar", background=COLOR_PANEL)
     tabla.tag_configure("presente", foreground="#176B3A")
     tabla.tag_configure("retardo", foreground="#9A6700")
     tabla.tag_configure("falta", foreground="#B42318")
@@ -1811,7 +1952,7 @@ def abrir_formulario_incidencia(alumno=None):
 
 
 def agregar_alumno():
-    """Registra alumnos con nombre y dos apellidos; la lista se asigna automáticamente."""
+    """Registra alumno, apellidos y datos de contacto de su padre o tutor."""
     id_grupo = id_grupo_actual()
     if id_grupo is None:
         messagebox.showerror("Grupo", "No se encontró el grupo para registrar al alumno.")
@@ -1823,7 +1964,8 @@ def agregar_alumno():
 
     formulario = tk.Toplevel(ventana)
     formulario.title("Agregar alumno")
-    formulario.geometry("510x470")
+    formulario.geometry("560x690")
+    formulario.minsize(520, 650)
     formulario.configure(bg=COLOR_PANEL)
     formulario.transient(ventana)
     formulario.grab_set()
@@ -1834,28 +1976,53 @@ def agregar_alumno():
              bg=COLOR_PANEL, fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 10, "bold")).pack(pady=(0, 10))
 
     campos = {}
-    for etiqueta, llave in (("Nombre(s)", "nombre"), ("Primer apellido", "apellido1"), ("Segundo apellido", "apellido2")):
+    datos_formulario = (
+        ("Nombre(s) del alumno", "nombre"),
+        ("Primer apellido", "apellido1"),
+        ("Segundo apellido", "apellido2"),
+        ("Nombre del padre, madre o tutor", "nombre_tutor"),
+        ("Número de teléfono del padre o tutor", "telefono_tutor")
+    )
+    for etiqueta, llave in datos_formulario:
         tk.Label(formulario, text=etiqueta, bg=COLOR_PANEL, fg=COLOR_TEXTO,
-                 font=(FUENTE_TEXTO, 11, "bold")).pack(anchor="w", padx=38, pady=(7, 2))
-        campo = tk.Entry(formulario, font=(FUENTE_TEXTO, 12), relief="solid", bd=1)
-        campo.pack(fill="x", padx=38, ipady=5)
+                 font=(FUENTE_TEXTO, 11, "bold")).pack(anchor="w", padx=38, pady=(9, 2))
+        campo = tk.Entry(formulario, font=(FUENTE_TEXTO, 12), relief="solid", bd=1,
+                         bg=COLOR_CAMPO, fg=COLOR_TEXTO, insertbackground=COLOR_TEXTO)
+        campo.pack(fill="x", padx=38, ipady=6)
         campos[llave] = campo
 
+    tk.Label(formulario, text="El teléfono debe contener entre 10 y 15 dígitos.",
+             bg=COLOR_PANEL, fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 9)).pack(anchor="w", padx=38, pady=(6, 0))
     error = tk.Label(formulario, text="", bg=COLOR_PANEL, fg=COLOR_ROJO,
                      font=(FUENTE_TEXTO, 10, "bold"))
-    error.pack(pady=8)
+    error.pack(pady=7)
 
     def guardar():
         nombre = campos["nombre"].get().strip()
         apellido1 = campos["apellido1"].get().strip()
         apellido2 = campos["apellido2"].get().strip()
-        if not nombre or not apellido1 or not apellido2:
-            error.config(text="Debes capturar nombre y los dos apellidos.")
-            messagebox.showwarning("Datos incompletos", "No se guardó el alumno. Se requieren los dos apellidos.", parent=formulario)
+        nombre_tutor = campos["nombre_tutor"].get().strip()
+        telefono_tutor = campos["telefono_tutor"].get().strip()
+
+        if not all((nombre, apellido1, apellido2, nombre_tutor, telefono_tutor)):
+            error.config(text="Completa todos los datos del alumno y de su padre o tutor.")
+            messagebox.showwarning(
+                "Datos incompletos",
+                "Se requiere nombre, los dos apellidos, nombre del padre o tutor y teléfono.",
+                parent=formulario
+            )
             return
-        if len(apellido1.split()) < 1 or len(apellido2.split()) < 1:
-            error.config(text="Escribe el primer y segundo apellido.")
+
+        digitos_telefono = "".join(caracter for caracter in telefono_tutor if caracter.isdigit())
+        if not (10 <= len(digitos_telefono) <= 15):
+            error.config(text="El teléfono debe tener entre 10 y 15 dígitos.")
+            messagebox.showwarning(
+                "Teléfono no válido",
+                "Escribe un número de teléfono con entre 10 y 15 dígitos.",
+                parent=formulario
+            )
             return
+
         apellido_completo = f"{apellido1} {apellido2}"
         duplicado = ejecutar_sql(
             "SELECT id_alumno FROM alumnos WHERE id_grupo=%s AND LOWER(nombre)=%s "
@@ -1865,6 +2032,7 @@ def agregar_alumno():
         if duplicado:
             error.config(text="Ese alumno ya está registrado en este grupo.")
             return
+
         numero = ejecutar_sql(
             "SELECT COALESCE(MAX(numero_lista),0)+1 AS siguiente FROM alumnos WHERE id_grupo=%s",
             (id_grupo,), True
@@ -1872,13 +2040,15 @@ def agregar_alumno():
         siguiente = int(numero[0]["siguiente"]) if numero else 1
         try:
             nuevo_id = ejecutar_sql(
-                "INSERT INTO alumnos (matricula, numero_lista, nombre, apellido, id_grupo, fecha_ingreso, estado) "
-                "VALUES (NULL,%s,%s,%s,%s,%s,'Activo')",
-                (siguiente, nombre, apellido_completo, id_grupo, date.today())
+                "INSERT INTO alumnos "
+                "(matricula, numero_lista, nombre, apellido, nombre_tutor, telefono_tutor, id_grupo, fecha_ingreso, estado) "
+                "VALUES (NULL,%s,%s,%s,%s,%s,%s,%s,'Activo')",
+                (siguiente, nombre, apellido_completo, nombre_tutor, telefono_tutor, id_grupo, date.today())
             )
         except Exception as exc:
             messagebox.showerror("Registro", str(exc), parent=formulario)
             return
+
         if nuevo_id:
             ejecutar_sql(
                 "INSERT INTO inscripciones (id_alumno, ciclo_escolar, fecha_inscripcion) VALUES (%s,%s,%s)",
@@ -1895,18 +2065,20 @@ def agregar_alumno():
             )
             formulario.destroy()
             recargar_vista_actual()
-            messagebox.showinfo("Alumno registrado", f"{nombre} {apellido_completo} quedó registrado con el número {siguiente}.")
+            messagebox.showinfo(
+                "Alumno registrado",
+                f"{nombre} {apellido_completo} quedó registrado con el número {siguiente}."
+            )
 
     botones = tk.Frame(formulario, bg=COLOR_PANEL)
-    botones.pack(pady=8)
+    botones.pack(pady=10)
     crear_boton(botones, "Guardar alumno", guardar, COLOR_VERDE).pack(side="left", padx=5)
     crear_boton(botones, "Cancelar", formulario.destroy, COLOR_AZUL_OSCURO).pack(side="left", padx=5)
 
 
 
-
 def importar_alumnos_csv():
-    """Importa CSV con columnas: nombre, apellido_paterno, apellido_materno, grupo."""
+    """Importa CSV; nombre_tutor y telefono_tutor son columnas opcionales."""
     ruta = filedialog.askopenfilename(
         title="Seleccionar lista de alumnos CSV",
         filetypes=[("Archivos CSV", "*.csv")]
@@ -1948,10 +2120,13 @@ def importar_alumnos_csv():
                 )
                 numero = int(siguiente[0]["siguiente"]) if siguiente else 1
                 apellido = f"{ap1} {ap2}"
+                nombre_tutor = (fila.get("nombre_tutor") or fila.get("padre_tutor") or "").strip()
+                telefono_tutor = (fila.get("telefono_tutor") or fila.get("telefono") or "").strip()
                 nuevo_id = ejecutar_sql(
-                    "INSERT INTO alumnos (matricula, numero_lista, nombre, apellido, id_grupo, fecha_ingreso, estado) "
-                    "VALUES (NULL,%s,%s,%s,%s,%s,'Activo')",
-                    (numero, nombre, apellido, id_grupo, date.today())
+                    "INSERT INTO alumnos "
+                    "(matricula, numero_lista, nombre, apellido, nombre_tutor, telefono_tutor, id_grupo, fecha_ingreso, estado) "
+                    "VALUES (NULL,%s,%s,%s,%s,%s,%s,%s,'Activo')",
+                    (numero, nombre, apellido, nombre_tutor, telefono_tutor, id_grupo, date.today())
                 )
                 if nuevo_id:
                     ejecutar_sql(
@@ -1984,7 +2159,7 @@ def crear_cuenta_docente():
         return
 
     opciones = (
-        ("Inicio / Asistencia", lambda: mostrar_director("Inicio")),
+        ("Inicio", lambda: mostrar_director("Inicio")),
         ("Alumnos", lambda: mostrar_director("Alumnos")),
         ("Grupos y docentes", lambda: mostrar_director("Docentes")),
         ("Reportes e incidencias", lambda: mostrar_director("Reportes")),
@@ -2206,7 +2381,7 @@ def vista_tabla_alumnos(parent, mostrar_selector=True):
     if mostrar_selector and str(rol_actual or "").lower() == "directivo":
         fila = tk.Frame(parent, bg=COLOR_FONDO)
         fila.pack(fill="x", pady=(0, 8))
-        tk.Label(fila, text="Grupo:", bg=COLOR_FONDO, fg="white",
+        tk.Label(fila, text="Grupo:", bg=COLOR_FONDO, fg=COLOR_TEXTO,
                  font=(FUENTE_TEXTO, 11, "bold")).pack(side="left", padx=(0, 8))
         variable = tk.StringVar(value=grupo_actual)
         selector = ttk.Combobox(fila, textvariable=variable, values=list(grupos.keys()),
@@ -2236,8 +2411,12 @@ def vista_tabla_alumnos(parent, mostrar_selector=True):
         crear_boton(acciones, "Importar CSV", importar_alumnos_csv, COLOR_AZUL_OSCURO).pack(side="left", padx=3)
         crear_boton(acciones, "Dar de baja", dar_de_baja_alumno_seleccionado, COLOR_ROJO).pack(side="left", padx=3)
 
-    tabla = crear_tabla(parent, ("No. lista", "Nombre completo", "Grupo", "Asistencia de hoy", "Docente responsable"),
-                        (85, 270, 85, 150, 230), 15)
+    tabla = crear_tabla(
+        parent,
+        ("No. lista", "Nombre completo", "Grupo", "Padre / tutor", "Teléfono", "Asistencia de hoy", "Docente responsable"),
+        (75, 230, 70, 190, 125, 130, 190),
+        15
+    )
     tabla_alumnos_actual = tabla
     idg = id_grupo_actual()
     lista = obtener_alumnos()
@@ -2250,7 +2429,9 @@ def vista_tabla_alumnos(parent, mostrar_selector=True):
         docente = docente_map.get(alumno.get("id_grupo"), {}).get("nombre", "Sin asignar")
         tag_estado = estado.lower() if estado.lower() in ("presente", "retardo", "falta") else ("par" if i % 2 == 0 else "impar")
         tabla.insert("", "end", iid=str(alumno["id_alumno"]), values=(
-            alumno.get("numero_lista") or "—", alumno["nombre"], nombre_g, estado, docente
+            alumno.get("numero_lista") or "—", alumno["nombre"], nombre_g,
+            alumno.get("nombre_tutor") or "—", alumno.get("telefono_tutor") or "—",
+            estado, docente
         ), tags=(tag_estado,))
     if not lista:
         tk.Label(parent, text="Todavía no hay alumnos registrados en este grupo.",
@@ -2258,53 +2439,68 @@ def vista_tabla_alumnos(parent, mostrar_selector=True):
 
 
 def vista_inicio_director():
+    """Panel inicial directivo: bienvenida y cuatro indicadores centrales."""
     global etiqueta_notificaciones_dashboard
     parent = area_contenido
     agregar_bienvenida(parent, "director")
+
     resumen = ejecutar_sql(
         "SELECT (SELECT COUNT(*) FROM alumnos WHERE estado='Activo') AS alumnos, "
         "(SELECT COUNT(*) FROM docentes) AS docentes",
         obtener=True
     )
     datos = resumen[0] if resumen else {"alumnos": 0, "docentes": 0}
-    tarjetas = tk.Frame(parent, bg=COLOR_FONDO)
-    tarjetas.pack(fill="x", pady=(0, 12))
-    for titulo, valor in (("Alumnos activos", datos["alumnos"]), ("Docentes registrados", f"{datos['docentes']} / 6"),
-                          ("Grupos", 6)):
-        tarjeta = tk.Frame(tarjetas, bg=COLOR_PANEL, padx=18, pady=12, highlightbackground="#D5DFEA", highlightthickness=1)
-        tarjeta.pack(side="left", fill="x", expand=True, padx=(0, 10))
+
+    zona_centrada = tk.Frame(parent, bg=COLOR_FONDO)
+    zona_centrada.pack(expand=True, pady=(12, 20))
+    tarjetas = tk.Frame(zona_centrada, bg=COLOR_FONDO)
+    tarjetas.pack(anchor="center")
+
+    def crear_tarjeta(indice, titulo, valor, descripcion, accion=None):
+        tarjeta = tk.Frame(
+            tarjetas, bg=COLOR_PANEL, padx=22, pady=17,
+            highlightbackground=COLOR_BORDE, highlightthickness=1,
+            width=285, height=125, cursor="hand2" if accion else "arrow"
+        )
+        tarjeta.grid(row=indice // 2, column=indice % 2, padx=10, pady=9, sticky="nsew")
+        tarjeta.grid_propagate(False)
         tk.Label(tarjeta, text=titulo, bg=COLOR_PANEL, fg=COLOR_SUAVE,
                  font=(FUENTE_TEXTO, 10, "bold")).pack(anchor="w")
         tk.Label(tarjeta, text=str(valor), bg=COLOR_PANEL, fg=COLOR_AZUL,
-                 font=(FUENTE_TITULO, 23, "bold")).pack(anchor="w", pady=(4, 0))
+                 font=(FUENTE_TITULO, 25, "bold")).pack(anchor="w", pady=(5, 1))
+        tk.Label(tarjeta, text=descripcion, bg=COLOR_PANEL, fg=COLOR_SUAVE,
+                 font=(FUENTE_TEXTO, 9)).pack(anchor="w")
+        if accion:
+            tarjeta.bind("<Button-1>", lambda _evento: accion())
+            for hijo in tarjeta.winfo_children():
+                hijo.bind("<Button-1>", lambda _evento: accion())
+        return tarjeta
 
-    # Cuarta tarjeta: abre el centro de notificaciones.
+    crear_tarjeta(0, "Alumnos activos", datos["alumnos"], "Estudiantes registrados")
+    crear_tarjeta(1, "Docentes registrados", f"{datos['docentes']} / 6", "Cuentas docentes creadas")
+    crear_tarjeta(2, "Grupos escolares", 6, "Grupos de 1A a 6A")
+
     tarjeta_notificaciones = tk.Frame(
-        tarjetas, bg=COLOR_PANEL, padx=18, pady=12,
-        highlightbackground="#D5DFEA", highlightthickness=1, cursor="hand2"
+        tarjetas, bg=COLOR_PANEL, padx=22, pady=17,
+        highlightbackground=COLOR_BORDE, highlightthickness=1,
+        width=285, height=125, cursor="hand2"
     )
-    tarjeta_notificaciones.pack(side="left", fill="x", expand=True, padx=(0, 10))
-    tk.Label(
-        tarjeta_notificaciones, text="Notificaciones", bg=COLOR_PANEL,
-        fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 10, "bold"), cursor="hand2"
-    ).pack(anchor="w")
+    tarjeta_notificaciones.grid(row=1, column=1, padx=10, pady=9, sticky="nsew")
+    tarjeta_notificaciones.grid_propagate(False)
+    tk.Label(tarjeta_notificaciones, text="Notificaciones", bg=COLOR_PANEL,
+             fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 10, "bold")).pack(anchor="w")
     etiqueta_notificaciones_dashboard = tk.Label(
         tarjeta_notificaciones, text="0 nuevas", bg=COLOR_PANEL,
-        fg=COLOR_AZUL, font=(FUENTE_TITULO, 23, "bold"), cursor="hand2"
+        fg=COLOR_AZUL, font=(FUENTE_TITULO, 25, "bold"), cursor="hand2"
     )
-    etiqueta_notificaciones_dashboard.pack(anchor="w", pady=(4, 0))
-    tk.Label(
-        tarjeta_notificaciones, text="Abrir centro de avisos", bg=COLOR_PANEL,
-        fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 8), cursor="hand2"
-    ).pack(anchor="w")
+    etiqueta_notificaciones_dashboard.pack(anchor="w", pady=(5, 1))
+    tk.Label(tarjeta_notificaciones, text="Abrir centro de avisos", bg=COLOR_PANEL,
+             fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 9), cursor="hand2").pack(anchor="w")
     for widget in tarjeta_notificaciones.winfo_children() + [tarjeta_notificaciones]:
         widget.bind("<Button-1>", lambda _evento: mostrar_director("Notificaciones"))
 
     actualizar_boton_notificaciones()
 
-    # La gestión y creación de cuentas docentes se encuentra únicamente
-    # en el apartado "Grupos y docentes".
-    vista_tabla_alumnos(parent, True)
 
 
 def vista_grupos_docentes():
@@ -3205,6 +3401,7 @@ def mostrar_director(vista="Inicio"):
         vista_importar_exportar_archivos()    
     else:
         vista_tabla_alumnos(area_contenido, True)
+    aplicar_tema_widgets(ventana)
 
 
 def mostrar_profesor(vista="Inicio"):
@@ -3242,6 +3439,7 @@ def mostrar_profesor(vista="Inicio"):
         vista_incidencias_docente()
     else:
         vista_tabla_alumnos(area_contenido, False)
+    aplicar_tema_widgets(ventana)
 
 
 # ===== JUSTIFICANTES COMO REPORTES =====
@@ -4103,6 +4301,8 @@ def refrescar_tabla_alumnos_sin_reconstruir():
             alumno.get("numero_lista") or "—",
             alumno["nombre"],
             nombre_grupo,
+            alumno.get("nombre_tutor") or "—",
+            alumno.get("telefono_tutor") or "—",
             estado,
             docente
         )
@@ -4280,6 +4480,7 @@ def mostrar_login():
 
 # Arranque: ejecutar solo esta versión de la interfaz.
 if __name__ == "__main__":
+    ventana.configure(bg=COLOR_FONDO)
     if conectar_bd():
         if cargar_datos():
             mostrar_login()
