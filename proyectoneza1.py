@@ -1425,6 +1425,36 @@ def preparar_esquema_complementario():
             ) ENGINE=InnoDB
         """)
 
+        # Calendario escolar del Director.
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS eventos_calendario (
+                id_evento INT AUTO_INCREMENT PRIMARY KEY,
+                fecha DATE NOT NULL,
+                titulo VARCHAR(120) NOT NULL,
+                descripcion VARCHAR(500) NULL,
+                creado_por VARCHAR(100) NULL,
+                fecha_creacion DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_eventos_fecha (fecha)
+            ) ENGINE=InnoDB
+        """)
+
+        # Cartas compromiso (el código ya consultaba esta tabla, pero nadie la creaba).
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS cartas_compromiso (
+                id_carta BIGINT AUTO_INCREMENT PRIMARY KEY,
+                id_alumno INT NOT NULL,
+                id_reporte INT NULL,
+                motivo_generacion VARCHAR(100) NOT NULL,
+                motivo_marcado VARCHAR(100) NOT NULL,
+                fecha_generacion DATE NOT NULL,
+                ruta_archivo VARCHAR(255) NULL,
+                CONSTRAINT fk_cartac_alumno
+                    FOREIGN KEY (id_alumno) REFERENCES alumnos(id_alumno),
+                CONSTRAINT fk_cartac_reporte
+                    FOREIGN KEY (id_reporte) REFERENCES reportes(id_reporte)
+            ) ENGINE=InnoDB
+        """)
+
         conexion.commit()
         return True
     except Error:
@@ -2318,7 +2348,10 @@ def mostrar_gestion_docentes():
 
 def vista_lista_docentes():
     parent = area_contenido
-    crear_boton(parent, "Agregar docente y asignar grupo", crear_cuenta_docente, COLOR_VERDE).pack(anchor="w", pady=(0, 10))
+    fila_acciones_docentes = tk.Frame(parent, bg=COLOR_FONDO)
+    fila_acciones_docentes.pack(anchor="w", pady=(0, 10))
+    crear_boton(fila_acciones_docentes, "Agregar docente y asignar grupo", crear_cuenta_docente, COLOR_VERDE).pack(side="left")
+    crear_boton(fila_acciones_docentes, "Editar docente", lambda: editar_docente_seleccionado(tabla), COLOR_AZUL).pack(side="left", padx=(8, 0))
     tabla = crear_tabla(parent, ("Grupo", "Docente", "Usuario", "Estado", "Alumnos"), (90, 230, 170, 100, 90), 12)
     filas = ejecutar_sql(
         "SELECT g.id_grupo, g.nombre AS grupo, d.nombre, d.apellido, u.usuario, u.estado, "
@@ -2410,6 +2443,9 @@ def vista_tabla_alumnos(parent, mostrar_selector=True):
     if str(rol_actual or "").lower() == "directivo":
         crear_boton(acciones, "Importar CSV", importar_alumnos_csv, COLOR_AZUL_OSCURO).pack(side="left", padx=3)
         crear_boton(acciones, "Dar de baja", dar_de_baja_alumno_seleccionado, COLOR_ROJO).pack(side="left", padx=3)
+        fila_carta = tk.Frame(parent, bg=COLOR_FONDO)
+        fila_carta.pack(fill="x", pady=(0, 4))
+        crear_boton(fila_carta, "📄 Generar carta compromiso", generar_carta_alumno_seleccionado, "#6A1B9A").pack(side="left", padx=3)
 
     tabla = crear_tabla(
         parent,
@@ -2602,7 +2638,7 @@ def generar_carta_compromiso(id_alumno, id_reporte, motivo_generacion, motivo_ma
     """Genera la Carta Compromiso en .txt y la deja lista para imprimir. No borra reportes."""
     filas = ejecutar_sql(
         "SELECT a.Nombre AS nombre, a.Apellido AS apellido, a.Numero_lista AS numero_lista, "
-        "g.Nombre AS grupo FROM alumnos a INNER JOIN grupos g ON g.Id_grupo=a.Id_grupo "
+        "g.Nombre AS grupo, a.Nombre_tutor AS nombre_tutor FROM alumnos a INNER JOIN grupos g ON g.Id_grupo=a.Id_grupo "
         "WHERE a.Id_alumno=%s", (id_alumno,), True
     )
     if not filas:
@@ -2654,9 +2690,19 @@ def generar_carta_compromiso(id_alumno, id_reporte, motivo_generacion, motivo_ma
         "_________________________________                 _____________________________________\n"
         "Nombre y firma de madre, padre o tutor/a               Nombre y firma del docente / autoridad escolar\n"
     )
+    # Carta en PDF a partir de la plantilla precargada. Si no se puede, se usa el .txt de siempre.
+    conteo_rep = contar_reportes_alumno(id_alumno)
+    ruta_pdf = crear_pdf_carta_compromiso({
+        "alumno": alumno, "tutor": r.get("nombre_tutor") or "", "grupo": r["grupo"], "fecha": hoy,
+        "marcado": motivo_marcado, "motivo": motivo_generacion,
+        "resumen": f"Reportes: {conteo_rep['leve']} leve(s), {conteo_rep['medio']} medio(s), {conteo_rep['grave']} grave(s)."
+    }, os.path.splitext(ruta)[0] + "_" + time.strftime("%H%M%S") + ".pdf")
     try:
-        with open(ruta, "w", encoding="utf-8") as f:
-            f.write(contenido)
+        if ruta_pdf:
+            ruta = ruta_pdf
+        else:
+            with open(ruta, "w", encoding="utf-8") as f:
+                f.write(contenido)
     except Exception as e:
         messagebox.showerror("Carta", f"No se pudo guardar la carta:\n{e}")
         return None
@@ -3368,6 +3414,7 @@ def mostrar_director(vista="Inicio"):
         ("Notificaciones", lambda: mostrar_director("Notificaciones")),
         ("Reportes e incidencias", lambda: mostrar_director("Reportes e incidencias")),
         ("Justificantes", lambda: mostrar_director("Justificantes")),
+        ("Calendario", lambda: mostrar_director("Calendario")),
         ("Cambiar contraseña", mostrar_cambiar_clave_director),
         ("Importar o exportar archivos", lambda: mostrar_director("Importar o exportar")),
     )
@@ -3376,7 +3423,8 @@ def mostrar_director(vista="Inicio"):
         "Alumnos": "Alumnos y control de asistencia",
         "Docentes": "Grupos y docentes asignados",
         "Notificaciones": "Centro de notificaciones",
-        "Reportes": "Reportes e incidencias escolares"
+        "Reportes": "Reportes e incidencias escolares",
+        "Calendario": "Calendario escolar"
     }
     construir_panel("DIRECTIVO", titulos.get(vista, "Panel de control"), opciones)
     if vista in ("Inicio", "Alumnos"):
@@ -3389,6 +3437,8 @@ def mostrar_director(vista="Inicio"):
         vista_reportes_director()
     elif vista == "Justificantes":
         vista_justificantes_director()   
+    elif vista == "Calendario":
+        vista_calendario_director()
     elif vista == "Reportes e incidencias":
         vista_reportes_director() 
     elif vista == "Exportar reporte del grupo":
@@ -4511,6 +4561,688 @@ def mostrar_login():
                  bg=COLOR_PANEL, fg=COLOR_SUAVE, wraplength=350, font=(FUENTE_TEXTO, 9)).pack(pady=(7, 0))
     tk.Label(contenedor, text="ASISTENCIA  •  RETARDOS  •  FALTAS  •  INCIDENCIAS",
              font=(FUENTE_TEXTO, 10, "bold"), fg=COLOR_DORADO, bg=COLOR_FONDO).pack(pady=18)
+
+
+# =====================================================================
+# MEJORAS AGREGADAS (el código original no se modifica en estas partes)
+#   1) Calendario escolar del Director: eventos, navegación por meses
+#      y buscador de día.
+#   2) Carta Compromiso en PDF: la plantilla precargada se rellena sola
+#      con los datos del alumno y su número de reportes.
+#   3) Editar docente (pestaña "Grupos y docentes").
+# =====================================================================
+import calendar as modulo_calendario
+import io
+import re
+import time
+
+MESES_ES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
+            "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
+DIAS_SEMANA_ES = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
+DIAS_CORTOS_ES = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]
+
+calendario_mes_visible = date.today().replace(day=1)
+calendario_dia_elegido = date.today()
+
+
+def fecha_larga_es(fecha, con_dia_semana=True):
+    texto = f"{fecha.day} de {MESES_ES[fecha.month - 1]} de {fecha.year}"
+    return f"{DIAS_SEMANA_ES[fecha.weekday()]} {texto}" if con_dia_semana else texto
+
+
+def interpretar_fecha_busqueda(texto, anio_por_defecto):
+    """Convierte lo escrito en el buscador a una fecha.
+
+    Acepta: 25/12/2026, 25-12-2026, 2026-12-25, 25/12 (año visible),
+    25 de diciembre de 2026, 25 dic 2026.
+    Devuelve None si el texto no parece una fecha y lanza ValueError si
+    parece fecha pero no existe (por ejemplo 31/02/2026).
+    """
+    texto = texto.strip().lower()
+    dia = mes = anio = None
+    m = re.fullmatch(r"(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4})", texto)
+    if m:
+        dia, mes, anio = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    else:
+        m = re.fullmatch(r"(\d{4})[/\-.](\d{1,2})[/\-.](\d{1,2})", texto)
+        if m:
+            anio, mes, dia = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        else:
+            m = re.fullmatch(r"(\d{1,2})[/\-.](\d{1,2})", texto)
+            if m:
+                dia, mes, anio = int(m.group(1)), int(m.group(2)), anio_por_defecto
+            else:
+                m = re.fullmatch(r"(\d{1,2})\s+(?:de\s+)?([a-záéíóú]{3,})(?:\s+(?:del?\s+)?(\d{4}))?", texto)
+                if m:
+                    candidatos = [i + 1 for i, nombre in enumerate(MESES_ES) if nombre.startswith(m.group(2))]
+                    if not candidatos:
+                        return None
+                    dia, mes = int(m.group(1)), candidatos[0]
+                    anio = int(m.group(3)) if m.group(3) else anio_por_defecto
+    if dia is None:
+        return None
+    if not 1990 <= anio <= 2100:
+        raise ValueError("año fuera de rango")
+    return date(anio, mes, dia)
+
+
+def eventos_por_dia_del_mes(anio, mes):
+    ultimo = modulo_calendario.monthrange(anio, mes)[1]
+    filas = ejecutar_sql(
+        "SELECT id_evento, fecha, titulo, descripcion FROM eventos_calendario "
+        "WHERE fecha BETWEEN %s AND %s ORDER BY fecha, id_evento",
+        (date(anio, mes, 1), date(anio, mes, ultimo)), True
+    ) or []
+    por_dia = {}
+    for fila in filas:
+        por_dia.setdefault(fila["fecha"].day, []).append(fila)
+    return por_dia
+
+
+def vista_calendario_director():
+    """Calendario escolar: navegar por meses, buscar un día y registrar eventos."""
+    parent = area_contenido
+    var_mes = tk.StringVar()
+    var_anio = tk.StringVar()
+
+    # ---------- Navegación ----------
+    barra = tk.Frame(parent, bg=COLOR_FONDO)
+    barra.pack(fill="x", pady=(0, 6))
+
+    def ir_a_mes(anio, mes):
+        global calendario_mes_visible
+        anio = max(1990, min(2100, int(anio)))
+        calendario_mes_visible = date(anio, mes, 1)
+        dibujar()
+
+    def mover_meses(cantidad):
+        total = calendario_mes_visible.year * 12 + (calendario_mes_visible.month - 1) + cantidad
+        ir_a_mes(total // 12, total % 12 + 1)
+
+    def elegir_dia(fecha):
+        global calendario_dia_elegido
+        calendario_dia_elegido = fecha
+        dibujar()
+
+    def ir_a_fecha(fecha):
+        global calendario_dia_elegido
+        calendario_dia_elegido = fecha
+        ir_a_mes(fecha.year, fecha.month)
+
+    def ir_a_hoy():
+        ir_a_fecha(date.today())
+
+    def al_cambiar_mes(_evento=None):
+        nombres = [m.capitalize() for m in MESES_ES]
+        if var_mes.get() in nombres:
+            ir_a_mes(calendario_mes_visible.year, nombres.index(var_mes.get()) + 1)
+
+    def al_cambiar_anio(_evento=None):
+        try:
+            ir_a_mes(int(var_anio.get()), calendario_mes_visible.month)
+        except ValueError:
+            var_anio.set(str(calendario_mes_visible.year))
+
+    crear_boton(barra, "« Año", lambda: mover_meses(-12), COLOR_AZUL_OSCURO).pack(side="left", padx=2)
+    crear_boton(barra, "‹ Mes", lambda: mover_meses(-1), COLOR_AZUL_OSCURO).pack(side="left", padx=2)
+    selector_mes = ttk.Combobox(barra, textvariable=var_mes, values=[m.capitalize() for m in MESES_ES],
+                                state="readonly", width=12, font=(FUENTE_TEXTO, 11))
+    selector_mes.pack(side="left", padx=(8, 4), ipady=3)
+    selector_mes.bind("<<ComboboxSelected>>", al_cambiar_mes)
+    selector_anio = ttk.Spinbox(barra, from_=1990, to=2100, textvariable=var_anio, width=6,
+                                font=(FUENTE_TEXTO, 11), command=al_cambiar_anio)
+    selector_anio.pack(side="left", padx=(0, 8), ipady=3)
+    selector_anio.bind("<Return>", al_cambiar_anio)
+    crear_boton(barra, "Mes ›", lambda: mover_meses(1), COLOR_AZUL_OSCURO).pack(side="left", padx=2)
+    crear_boton(barra, "Año »", lambda: mover_meses(12), COLOR_AZUL_OSCURO).pack(side="left", padx=2)
+    crear_boton(barra, "Hoy", ir_a_hoy, COLOR_VERDE).pack(side="left", padx=(10, 0))
+
+    # ---------- Buscador de día ----------
+    fila_busqueda = tk.Frame(parent, bg=COLOR_FONDO)
+    fila_busqueda.pack(fill="x", pady=(0, 8))
+    tk.Label(fila_busqueda, text="Buscar día:", bg=COLOR_FONDO, fg=COLOR_TEXTO,
+             font=(FUENTE_TEXTO, 10, "bold")).pack(side="left", padx=(0, 6))
+    entrada_busqueda = crear_campo(fila_busqueda, ancho=24)
+    entrada_busqueda.pack(side="left", ipady=3)
+
+    def mostrar_resultados(filas):
+        ventana_res = tk.Toplevel(ventana)
+        ventana_res.title("Resultados de la búsqueda")
+        ventana_res.geometry("520x330")
+        ventana_res.configure(bg=COLOR_PANEL)
+        ventana_res.transient(ventana)
+        tk.Label(ventana_res, text=f"{len(filas)} eventos encontrados (doble clic para ir al día)",
+                 bg=COLOR_PANEL, fg=COLOR_TEXTO, font=(FUENTE_TEXTO, 10, "bold")).pack(anchor="w", padx=14, pady=(12, 6))
+        lista = tk.Listbox(ventana_res, font=(FUENTE_TEXTO, 10), activestyle="none")
+        lista.pack(fill="both", expand=True, padx=14, pady=4)
+        for fila in filas:
+            lista.insert("end", f"{fila['fecha'].strftime('%d/%m/%Y')}   ·   {fila['titulo']}")
+
+        def abrir(_evento=None):
+            seleccion = lista.curselection()
+            if seleccion:
+                fecha = filas[seleccion[0]]["fecha"]
+                ventana_res.destroy()
+                ir_a_fecha(fecha)
+
+        lista.bind("<Double-Button-1>", abrir)
+        crear_boton(ventana_res, "Ir al día", abrir, COLOR_VERDE).pack(pady=10)
+
+    def buscar(_evento=None):
+        texto = entrada_busqueda.get().strip()
+        if not texto:
+            return
+        try:
+            fecha = interpretar_fecha_busqueda(texto, calendario_mes_visible.year)
+        except ValueError:
+            messagebox.showwarning("Buscar día", "Esa fecha no existe o está fuera del rango 1990–2100.\n"
+                                                 "Revisa el día, el mes y el año.")
+            return
+        if fecha is not None:
+            ir_a_fecha(fecha)
+            return
+        filas = ejecutar_sql(
+            "SELECT fecha, titulo FROM eventos_calendario "
+            "WHERE titulo LIKE %s OR descripcion LIKE %s ORDER BY fecha LIMIT 100",
+            (f"%{texto}%", f"%{texto}%"), True
+        )
+        if not filas:
+            messagebox.showinfo("Buscar día", "No se encontró ninguna fecha ni evento con ese texto.")
+        elif len(filas) == 1:
+            ir_a_fecha(filas[0]["fecha"])
+        else:
+            mostrar_resultados(filas)
+
+    entrada_busqueda.bind("<Return>", buscar)
+    crear_boton(fila_busqueda, "Buscar", buscar, COLOR_AZUL).pack(side="left", padx=6)
+    tk.Label(fila_busqueda, text="Ej.: 25/12/2026 · 2026-12-25 · 25 de diciembre · o el nombre de un evento",
+             bg=COLOR_FONDO, fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 9)).pack(side="left", padx=6)
+
+    # ---------- Cuerpo: mes a la izquierda, día a la derecha ----------
+    cuerpo = tk.Frame(parent, bg=COLOR_FONDO)
+    cuerpo.pack(fill="both", expand=True)
+    zona_dia = tk.Frame(cuerpo, bg=COLOR_PANEL, padx=14, pady=12, width=290,
+                        highlightbackground=COLOR_BORDE, highlightthickness=1)
+    zona_dia.pack(side="right", fill="y", padx=(12, 0))
+    zona_dia.pack_propagate(False)
+    zona_mes = tk.Frame(cuerpo, bg=COLOR_FONDO)
+    zona_mes.pack(side="left", fill="both", expand=True)
+
+    def crear_celda(cuadricula, fila_n, col, dia, lista_eventos):
+        fecha = date(calendario_mes_visible.year, calendario_mes_visible.month, dia)
+        es_hoy = fecha == date.today()
+        es_elegido = fecha == calendario_dia_elegido
+        fondo = COLOR_AZUL if es_elegido else COLOR_PANEL
+        if es_elegido:
+            color_dia = COLOR_AZUL_OSCURO if MODO_OSCURO else "white"
+            color_evento = "#3D2600" if MODO_OSCURO else "#FFC857"
+        else:
+            color_dia = COLOR_TEXTO
+            color_evento = "#F5B73B" if MODO_OSCURO else "#B26A00"
+        celda = tk.Frame(cuadricula, bg=fondo, cursor="hand2",
+                         highlightthickness=2 if es_hoy else 1,
+                         highlightbackground="#E0A100" if es_hoy else COLOR_BORDE)
+        celda.grid(row=fila_n, column=col, sticky="nsew", padx=1, pady=1)
+        etiqueta_dia = tk.Label(celda, text=str(dia), bg=fondo, fg=color_dia,
+                                font=(FUENTE_TEXTO, 12, "bold"), cursor="hand2")
+        etiqueta_dia.pack(anchor="nw", padx=6, pady=(4, 0))
+        widgets = [celda, etiqueta_dia]
+        if lista_eventos:
+            etiqueta_ev = tk.Label(celda, text=f"● {len(lista_eventos)}", bg=fondo, fg=color_evento,
+                                   font=(FUENTE_TEXTO, 9, "bold"), cursor="hand2")
+            etiqueta_ev.pack(anchor="nw", padx=6)
+            widgets.append(etiqueta_ev)
+        for widget in widgets:
+            widget.bind("<Button-1>", lambda _e, f=fecha: elegir_dia(f))
+
+    def eliminar_evento(id_evento):
+        if messagebox.askyesno("Eliminar evento", "¿Deseas eliminar este evento del calendario?"):
+            ejecutar_sql("DELETE FROM eventos_calendario WHERE id_evento=%s", (id_evento,))
+            dibujar()
+
+    def mostrar_panel_dia():
+        fecha = calendario_dia_elegido
+        tk.Label(zona_dia, text=fecha_larga_es(fecha), bg=COLOR_PANEL, fg=COLOR_AZUL,
+                 font=(FUENTE_TITULO, 15, "bold"), wraplength=255, justify="left").pack(anchor="w")
+        if fecha == date.today():
+            tk.Label(zona_dia, text="Hoy", bg=COLOR_PANEL, fg=COLOR_VERDE,
+                     font=(FUENTE_TEXTO, 9, "bold")).pack(anchor="w")
+
+        tk.Label(zona_dia, text="Título del evento", bg=COLOR_PANEL, fg=COLOR_TEXTO,
+                 font=(FUENTE_TEXTO, 10, "bold")).pack(anchor="w", pady=(10, 2))
+        entrada_titulo = crear_campo(zona_dia, ancho=24)
+        entrada_titulo.pack(fill="x", ipady=3)
+        tk.Label(zona_dia, text="Descripción (opcional)", bg=COLOR_PANEL, fg=COLOR_TEXTO,
+                 font=(FUENTE_TEXTO, 10, "bold")).pack(anchor="w", pady=(6, 2))
+        texto_desc = tk.Text(zona_dia, height=3, width=24, font=(FUENTE_TEXTO, 10),
+                             relief="solid", bd=1, wrap="word")
+        texto_desc.pack(fill="x")
+
+        def guardar_evento():
+            titulo = entrada_titulo.get().strip()
+            descripcion = texto_desc.get("1.0", "end").strip()
+            if not titulo:
+                messagebox.showwarning("Calendario", "Escribe el título del evento.")
+                return
+            if len(titulo) > 120 or len(descripcion) > 500:
+                messagebox.showwarning("Calendario", "El título admite hasta 120 caracteres y la descripción hasta 500.")
+                return
+            ok = ejecutar_sql(
+                "INSERT INTO eventos_calendario (fecha, titulo, descripcion, creado_por) VALUES (%s,%s,%s,%s)",
+                (fecha, titulo, descripcion or None, (nombre_usuario_actual or "Directivo")[:100])
+            )
+            if ok is not None:
+                dibujar()
+
+        crear_boton(zona_dia, "Registrar evento", guardar_evento, COLOR_VERDE).pack(fill="x", pady=(8, 10))
+
+        eventos = ejecutar_sql(
+            "SELECT id_evento, titulo, descripcion FROM eventos_calendario WHERE fecha=%s ORDER BY id_evento",
+            (fecha,), True
+        ) or []
+        tk.Label(zona_dia, text=f"Eventos del día ({len(eventos)})", bg=COLOR_PANEL, fg=COLOR_TEXTO,
+                 font=(FUENTE_TEXTO, 10, "bold")).pack(anchor="w")
+
+        marco_lista = tk.Frame(zona_dia, bg=COLOR_PANEL)
+        marco_lista.pack(fill="both", expand=True, pady=(4, 0))
+        lienzo = tk.Canvas(marco_lista, bg=COLOR_PANEL, highlightthickness=0, width=240)
+        barra_lista = ttk.Scrollbar(marco_lista, orient="vertical", command=lienzo.yview)
+        interior = tk.Frame(lienzo, bg=COLOR_PANEL)
+        interior.bind("<Configure>", lambda _e: lienzo.configure(scrollregion=lienzo.bbox("all")))
+        lienzo.create_window((0, 0), window=interior, anchor="nw", width=235)
+        lienzo.configure(yscrollcommand=barra_lista.set)
+        lienzo.pack(side="left", fill="both", expand=True)
+        barra_lista.pack(side="right", fill="y")
+
+        if not eventos:
+            tk.Label(interior, text="Sin eventos registrados este día.", bg=COLOR_PANEL, fg=COLOR_SUAVE,
+                     font=(FUENTE_TEXTO, 9)).pack(anchor="w", pady=4)
+        for ev in eventos:
+            tarjeta = tk.Frame(interior, bg=COLOR_TABLA_PAR, padx=8, pady=6)
+            tarjeta.pack(fill="x", pady=3)
+            fila = tk.Frame(tarjeta, bg=COLOR_TABLA_PAR)
+            fila.pack(fill="x")
+            tk.Button(fila, text="✕", command=lambda i=ev["id_evento"]: eliminar_evento(i),
+                      bg=COLOR_TABLA_PAR, fg=COLOR_ROJO, relief="flat", cursor="hand2",
+                      font=(FUENTE_TEXTO, 10, "bold"), bd=0).pack(side="right")
+            tk.Label(fila, text=ev["titulo"], bg=COLOR_TABLA_PAR, fg=COLOR_TEXTO,
+                     font=(FUENTE_TEXTO, 10, "bold"), wraplength=170, justify="left").pack(side="left", anchor="w")
+            if ev["descripcion"]:
+                tk.Label(tarjeta, text=ev["descripcion"], bg=COLOR_TABLA_PAR, fg=COLOR_SUAVE,
+                         font=(FUENTE_TEXTO, 9), wraplength=200, justify="left").pack(anchor="w", pady=(3, 0))
+
+    def dibujar():
+        for widget in zona_mes.winfo_children():
+            widget.destroy()
+        for widget in zona_dia.winfo_children():
+            widget.destroy()
+        anio, mes = calendario_mes_visible.year, calendario_mes_visible.month
+        var_mes.set(MESES_ES[mes - 1].capitalize())
+        var_anio.set(str(anio))
+        eventos = eventos_por_dia_del_mes(anio, mes)
+
+        cuadricula = tk.Frame(zona_mes, bg=COLOR_FONDO)
+        cuadricula.pack(fill="both", expand=True)
+        for col, nombre in enumerate(DIAS_CORTOS_ES):
+            tk.Label(cuadricula, text=nombre, bg=COLOR_AZUL_OSCURO, fg="white",
+                     font=(FUENTE_TEXTO, 9, "bold"), pady=5).grid(row=0, column=col, sticky="nsew", padx=1, pady=1)
+            cuadricula.grid_columnconfigure(col, weight=1, uniform="dia")
+        semanas = modulo_calendario.Calendar(firstweekday=0).monthdayscalendar(anio, mes)
+        for fila_n, semana in enumerate(semanas, start=1):
+            cuadricula.grid_rowconfigure(fila_n, weight=1, minsize=56)
+            for col, dia in enumerate(semana):
+                if dia == 0:
+                    tk.Frame(cuadricula, bg=COLOR_FONDO).grid(row=fila_n, column=col, sticky="nsew", padx=1, pady=1)
+                else:
+                    crear_celda(cuadricula, fila_n, col, dia, eventos.get(dia, []))
+        mostrar_panel_dia()
+
+    dibujar()
+
+
+# ---------------------------------------------------------------------
+# CARTA COMPROMISO EN PDF (plantilla precargada)
+# ---------------------------------------------------------------------
+PLANTILLA_CARTA_PDF = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                   "Carta_Compromiso_Acompanamiento_Escolar.pdf")
+MOTIVO_SIN_PDF = ""
+MOTIVOS_CARTA = (
+    "Incidencia de convivencia / conducta",
+    "Inasistencias frecuentes",
+    "Retardos reiterados",
+    "Situación de salud o seguimiento especial",
+)
+# Posición (línea base en puntos PDF) de cada casilla "[ ]" de la plantilla.
+LINEA_CASILLAS_CARTA = {
+    "Inasistencias frecuentes": 588.16,
+    "Retardos reiterados": 567.46,
+    "Incidencia de convivencia / conducta": 546.77,
+    "Situación de salud o seguimiento especial": 526.07,
+}
+
+
+def contar_reportes_alumno(id_alumno):
+    """Cuenta los reportes de un alumno por nivel (leve, medio, grave)."""
+    filas = ejecutar_sql(
+        "SELECT LOWER(nivel) AS nivel, COUNT(*) AS total FROM reportes "
+        "WHERE id_alumno=%s GROUP BY LOWER(nivel)", (id_alumno,), True
+    ) or []
+    conteo = {"leve": 0, "medio": 0, "grave": 0, "otros": 0}
+    for fila in filas:
+        nivel = str(fila["nivel"] or "")
+        if "grave" in nivel:
+            clave = "grave"
+        elif "medio" in nivel:
+            clave = "medio"
+        elif "leve" in nivel:
+            clave = "leve"
+        else:
+            clave = "otros"
+        conteo[clave] += int(fila["total"])
+    conteo["total"] = sum(conteo.values())
+    return conteo
+
+
+def crear_pdf_carta_compromiso(datos, ruta_pdf):
+    """Rellena la plantilla PDF con los datos del alumno. Devuelve la ruta o None.
+
+    Si faltan las librerías (reportlab, pypdf) o la plantilla, devuelve None y
+    deja la causa en MOTIVO_SIN_PDF; entonces se usa el .txt original.
+    """
+    global MOTIVO_SIN_PDF
+    MOTIVO_SIN_PDF = ""
+    try:
+        from pypdf import PdfReader, PdfWriter
+        from reportlab.pdfgen import canvas as lienzo_pdf
+        from reportlab.pdfbase.pdfmetrics import stringWidth
+    except ImportError:
+        MOTIVO_SIN_PDF = "Faltan las librerías para crear PDF. Instálalas con:\npip install reportlab pypdf"
+        return None
+    if not os.path.exists(PLANTILLA_CARTA_PDF):
+        MOTIVO_SIN_PDF = "No se encontró la plantilla:\n" + PLANTILLA_CARTA_PDF
+        return None
+    try:
+        pagina = PdfReader(PLANTILLA_CARTA_PDF).pages[0]
+        capa = io.BytesIO()
+        lienzo = lienzo_pdf.Canvas(capa, pagesize=(float(pagina.mediabox.width), float(pagina.mediabox.height)))
+        lienzo.setFillColorRGB(0.05, 0.1, 0.4)
+
+        def escribir(texto, x, y, ancho_max, tam=11, centrado=False):
+            texto = str(texto or "").strip()
+            if not texto:
+                return
+            while tam > 7 and stringWidth(texto, "Helvetica", tam) > ancho_max:
+                tam -= 0.5
+            lienzo.setFont("Helvetica", tam)
+            if centrado:
+                lienzo.drawCentredString(x, y, texto)
+            else:
+                lienzo.drawString(x, y, texto)
+
+        grupo = str(datos.get("grupo") or "")
+        m = re.match(r"^(\d+)\s*(.*)$", grupo)
+        grado, letra = (m.group(1), m.group(2)) if m else ("", grupo)
+
+        escribir(fecha_larga_es(datos["fecha"], False), 125, 691.9, 175)           # Lugar y fecha
+        escribir(datos.get("tutor"), 154, 671.2, 262)                              # Madre / padre / tutor
+        escribir(datos.get("alumno"), 199, 650.5, 228)                             # Alumno/a
+        escribir(grado, 518.6, 650.5, 24, centrado=True)                           # Grado
+        escribir(letra, 92.2, 629.8, 24, centrado=True)                            # Grupo
+
+        marcado = datos.get("marcado")
+        if marcado in LINEA_CASILLAS_CARTA:
+            lienzo.setFont("Helvetica-Bold", 8)
+            lienzo.drawCentredString(47.7, LINEA_CASILLAS_CARTA[marcado] + 0.4, "X")
+
+        lienzo.setFillColorRGB(0.4, 0.4, 0.4)
+        lienzo.setFont("Helvetica", 7)
+        pie = (f"Generada automáticamente por SAT NEZA HQX el {datos['fecha'].strftime('%d/%m/%Y')}. "
+               f"{datos.get('resumen', '')}  Motivo: {datos.get('motivo', '')}")
+        lienzo.drawString(42.5, 24, pie[:150])
+        lienzo.save()
+        capa.seek(0)
+
+        pagina.merge_page(PdfReader(capa).pages[0])
+        escritor = PdfWriter()
+        escritor.add_page(pagina)
+        with open(ruta_pdf, "wb") as archivo:
+            escritor.write(archivo)
+        return ruta_pdf
+    except Exception as error:
+        MOTIVO_SIN_PDF = f"No se pudo crear el PDF: {error}"
+        return None
+
+
+def generar_carta_alumno_seleccionado():
+    """Botón del Director: genera la Carta Compromiso del alumno elegido en la tabla."""
+    alumno = seleccionar_alumno_tabla()
+    if not alumno:
+        return
+    id_alumno = alumno["id_alumno"]
+    conteo = contar_reportes_alumno(id_alumno)
+    cumple = conteo["grave"] >= 1 or (conteo["leve"] + conteo["medio"]) >= 3
+
+    dialogo = tk.Toplevel(ventana)
+    dialogo.title("Generar Carta Compromiso")
+    dialogo.geometry("540x430")
+    dialogo.configure(bg=COLOR_PANEL)
+    dialogo.transient(ventana)
+    dialogo.grab_set()
+
+    tk.Label(dialogo, text="Carta Compromiso", font=(FUENTE_TITULO, 19, "bold"),
+             bg=COLOR_PANEL, fg=COLOR_AZUL).pack(pady=(16, 4))
+    tk.Label(dialogo, text=f"Alumno: {alumno['nombre']}", bg=COLOR_PANEL, fg=COLOR_TEXTO,
+             font=(FUENTE_TEXTO, 12, "bold")).pack()
+    tk.Label(dialogo,
+             text=(f"Reportes registrados: {conteo['total']}\n"
+                   f"Leves: {conteo['leve']}   ·   Medios: {conteo['medio']}   ·   Graves: {conteo['grave']}"),
+             bg=COLOR_PANEL, fg=COLOR_TEXTO, font=(FUENTE_TEXTO, 11), justify="center").pack(pady=(10, 4))
+    tk.Label(dialogo,
+             text=("✔ Cumple la regla: se recomienda generar la carta." if cumple else
+                   "⚠ Aún no alcanza el número de reportes (1 grave o 3 leves/medios)."),
+             bg=COLOR_PANEL, fg=COLOR_VERDE if cumple else COLOR_ROJO,
+             font=(FUENTE_TEXTO, 10, "bold"), wraplength=480).pack(pady=(0, 10))
+
+    tk.Label(dialogo, text="Situación que se marcará en la carta:", bg=COLOR_PANEL, fg=COLOR_TEXTO,
+             font=(FUENTE_TEXTO, 10, "bold")).pack(anchor="w", padx=30)
+    motivo_var = tk.StringVar(value=MOTIVOS_CARTA[0])
+    ttk.Combobox(dialogo, textvariable=motivo_var, values=MOTIVOS_CARTA, state="readonly",
+                 width=48).pack(padx=30, pady=(4, 8), anchor="w")
+    tk.Label(dialogo,
+             text=("La carta se crea a partir de la plantilla PDF (nombre del alumno, tutor, grado, grupo, "
+                   "fecha y casilla marcada se llenan solos)."),
+             bg=COLOR_PANEL, fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 9), wraplength=480, justify="left").pack(padx=30, anchor="w")
+
+    def generar():
+        if not cumple and not messagebox.askyesno(
+                "Carta Compromiso",
+                "Este alumno todavía no alcanza el número de reportes para que la carta se genere "
+                "automáticamente (1 grave o 3 leves/medios).\n\n¿Quieres generarla de todos modos?",
+                parent=dialogo):
+            return
+        ultimo = ejecutar_sql(
+            "SELECT id_reporte FROM reportes WHERE id_alumno=%s ORDER BY fecha DESC, id_reporte DESC LIMIT 1",
+            (id_alumno,), True
+        )
+        id_reporte = ultimo[0]["id_reporte"] if ultimo else None
+        if id_reporte is not None:
+            existente = ejecutar_sql(
+                "SELECT id_carta FROM cartas_compromiso WHERE id_reporte=%s ORDER BY id_carta DESC LIMIT 1",
+                (id_reporte,), True
+            )
+            if existente:
+                decision = messagebox.askyesnocancel(
+                    "Carta Compromiso",
+                    "Este alumno ya tiene una carta generada para su último reporte.\n\n"
+                    "Sí = abrir la existente\nNo = generar una nueva\nCancelar = salir",
+                    parent=dialogo)
+                if decision is None:
+                    return
+                if decision:
+                    dialogo.destroy()
+                    abrir_carta_compromiso(existente[0]["id_carta"])
+                    return
+                id_reporte = None  # carta nueva: no reutiliza la anterior
+        if conteo["grave"] >= 1:
+            motivo_generacion = f"{conteo['grave']} incidencia(s) Grave(s)"
+        elif conteo["leve"] + conteo["medio"] >= 3:
+            motivo_generacion = f"{conteo['leve'] + conteo['medio']} incidencias Leves/Medias acumuladas"
+        else:
+            motivo_generacion = f"Generada por el Director ({conteo['total']} reporte(s))"
+        id_carta = generar_carta_compromiso(id_alumno, id_reporte, motivo_generacion, motivo_var.get())
+        if not id_carta:
+            return
+        fila_ruta = ejecutar_sql("SELECT ruta_archivo FROM cartas_compromiso WHERE id_carta=%s", (id_carta,), True)
+        ruta = (fila_ruta[0]["ruta_archivo"] if fila_ruta else "") or ""
+        dialogo.destroy()
+        aviso = f"Carta generada:\n{ruta}"
+        if ruta.lower().endswith(".txt") and MOTIVO_SIN_PDF:
+            aviso += "\n\nSe creó en .txt porque no fue posible hacer el PDF:\n" + MOTIVO_SIN_PDF
+        if messagebox.askyesno("Carta Compromiso", aviso + "\n\n¿Quieres abrirla para imprimirla ahora?"):
+            abrir_carta_compromiso(id_carta)
+
+    fila_botones = tk.Frame(dialogo, bg=COLOR_PANEL)
+    fila_botones.pack(pady=16)
+    crear_boton(fila_botones, "Generar carta", generar, COLOR_VERDE).pack(side="left", padx=5)
+    crear_boton(fila_botones, "Cancelar", dialogo.destroy, COLOR_AZUL_OSCURO).pack(side="left", padx=5)
+
+
+# ---------------------------------------------------------------------
+# EDITAR DOCENTE
+# ---------------------------------------------------------------------
+def editar_docente_seleccionado(tabla):
+    """Edita nombre, usuario, estado, grupo y (opcionalmente) la contraseña de un docente."""
+    if not es_director_autorizado():
+        messagebox.showerror("Acceso restringido", "Solo el Director autorizado puede editar docentes.")
+        return
+    seleccion = tabla.selection()
+    if not seleccion:
+        messagebox.showwarning("Editar docente", "Selecciona primero un docente de la tabla.")
+        return
+    try:
+        id_grupo_sel = int(seleccion[0])
+    except (ValueError, TypeError):
+        return
+    filas = ejecutar_sql(
+        "SELECT d.id_docente, d.id_usuario, d.nombre, d.apellido, d.id_grupo, g.nombre AS grupo, "
+        "u.usuario, u.estado FROM docentes d "
+        "INNER JOIN usuarios u ON u.id_usuario=d.id_usuario "
+        "INNER JOIN grupos g ON g.id_grupo=d.id_grupo WHERE d.id_grupo=%s",
+        (id_grupo_sel,), True
+    )
+    if not filas:
+        messagebox.showwarning("Editar docente", "Ese grupo todavía no tiene docente asignado.\n"
+                                                 "Usa «Agregar docente y asignar grupo».")
+        return
+    docente = filas[0]
+    opciones_grupo = sorted({docente["grupo"]} | {fila["nombre"] for fila in obtener_grupos_disponibles()})
+
+    dialogo = tk.Toplevel(ventana)
+    dialogo.title("Editar docente")
+    dialogo.geometry("460x640")
+    dialogo.configure(bg=COLOR_PANEL)
+    dialogo.transient(ventana)
+    dialogo.grab_set()
+
+    tk.Label(dialogo, text="Editar docente", font=(FUENTE_TITULO, 19, "bold"),
+             bg=COLOR_PANEL, fg=COLOR_AZUL).pack(pady=(16, 6))
+    cuerpo = tk.Frame(dialogo, bg=COLOR_PANEL)
+    cuerpo.pack(fill="x", padx=30)
+
+    campos = {}
+    for etiqueta, llave, valor, oculto in (
+            ("Nombre(s)", "nombre", docente["nombre"] or "", False),
+            ("Apellidos", "apellido", docente["apellido"] or "", False),
+            ("Nombre de usuario", "usuario", docente["usuario"] or "", False),
+            ("Nueva contraseña (déjala vacía para no cambiarla)", "clave", "", True),
+            ("Confirmar nueva contraseña", "confirmar", "", True)):
+        tk.Label(cuerpo, text=etiqueta, bg=COLOR_PANEL, fg=COLOR_TEXTO,
+                 font=(FUENTE_TEXTO, 10, "bold")).pack(anchor="w", pady=(6, 1))
+        entrada = tk.Entry(cuerpo, font=(FUENTE_TEXTO, 11), show="*" if oculto else "")
+        entrada.insert(0, valor)
+        entrada.pack(fill="x", ipady=3)
+        campos[llave] = entrada
+
+    tk.Label(cuerpo, text="Grupo asignado", bg=COLOR_PANEL, fg=COLOR_TEXTO,
+             font=(FUENTE_TEXTO, 10, "bold")).pack(anchor="w", pady=(8, 1))
+    grupo_var = tk.StringVar(value=docente["grupo"])
+    ttk.Combobox(cuerpo, textvariable=grupo_var, values=opciones_grupo, state="readonly").pack(fill="x", ipady=2)
+
+    tk.Label(cuerpo, text="Estado de la cuenta", bg=COLOR_PANEL, fg=COLOR_TEXTO,
+             font=(FUENTE_TEXTO, 10, "bold")).pack(anchor="w", pady=(8, 1))
+    estado_var = tk.StringVar(value=docente["estado"] if docente["estado"] in ("Activo", "Inactivo") else "Activo")
+    ttk.Combobox(cuerpo, textvariable=estado_var, values=("Activo", "Inactivo"), state="readonly").pack(fill="x", ipady=2)
+    tk.Label(cuerpo, text="Una cuenta Inactiva no puede iniciar sesión.", bg=COLOR_PANEL, fg=COLOR_SUAVE,
+             font=(FUENTE_TEXTO, 9)).pack(anchor="w", pady=(2, 0))
+
+    def guardar():
+        nombre = campos["nombre"].get().strip()
+        apellido = campos["apellido"].get().strip()
+        usuario = campos["usuario"].get().strip()
+        clave = campos["clave"].get()
+        confirmar = campos["confirmar"].get()
+        if not all((nombre, apellido, usuario)):
+            messagebox.showwarning("Editar docente", "Nombre, apellidos y usuario son obligatorios.", parent=dialogo)
+            return
+        if len(usuario) < 4:
+            messagebox.showwarning("Editar docente", "El usuario debe tener al menos 4 caracteres.", parent=dialogo)
+            return
+        if clave or confirmar:
+            if len(clave) < 8:
+                messagebox.showwarning("Editar docente", "La contraseña debe tener al menos 8 caracteres.", parent=dialogo)
+                return
+            if clave != confirmar:
+                messagebox.showwarning("Editar docente", "La contraseña y su confirmación no coinciden.", parent=dialogo)
+                return
+
+        cursor = conexion.cursor()
+        try:
+            if conexion.in_transaction:
+                conexion.commit()
+            conexion.start_transaction()
+            cursor.execute("SELECT id_usuario FROM usuarios WHERE usuario=%s AND id_usuario<>%s",
+                           (usuario, docente["id_usuario"]))
+            if cursor.fetchone():
+                conexion.rollback()
+                messagebox.showwarning("Editar docente", "Ese nombre de usuario ya está ocupado.", parent=dialogo)
+                return
+            cursor.execute("SELECT id_grupo FROM grupos WHERE nombre=%s", (grupo_var.get(),))
+            fila_grupo = cursor.fetchone()
+            if not fila_grupo:
+                conexion.rollback()
+                messagebox.showerror("Editar docente", "El grupo seleccionado no existe.", parent=dialogo)
+                return
+            nuevo_grupo = fila_grupo[0]
+            cursor.execute("SELECT id_docente FROM docentes WHERE id_grupo=%s AND id_docente<>%s FOR UPDATE",
+                           (nuevo_grupo, docente["id_docente"]))
+            if cursor.fetchone():
+                conexion.rollback()
+                messagebox.showwarning("Grupo ocupado", "Ese grupo ya tiene otro docente asignado.", parent=dialogo)
+                return
+            if clave:
+                cursor.execute("UPDATE usuarios SET usuario=%s, estado=%s, contrasena=%s WHERE id_usuario=%s",
+                               (usuario, estado_var.get(), crear_hash(clave), docente["id_usuario"]))
+            else:
+                cursor.execute("UPDATE usuarios SET usuario=%s, estado=%s WHERE id_usuario=%s",
+                               (usuario, estado_var.get(), docente["id_usuario"]))
+            cursor.execute("UPDATE docentes SET nombre=%s, apellido=%s, id_grupo=%s WHERE id_docente=%s",
+                           (nombre, apellido, nuevo_grupo, docente["id_docente"]))
+            conexion.commit()
+        except Error as error:
+            conexion.rollback()
+            messagebox.showerror("Error al editar docente", str(error), parent=dialogo)
+            return
+        finally:
+            cursor.close()
+        dialogo.destroy()
+        messagebox.showinfo("Docente actualizado", f"Los datos de {nombre} {apellido} se guardaron correctamente.")
+        cargar_datos()
+        mostrar_director("Docentes")
+
+    fila_botones = tk.Frame(dialogo, bg=COLOR_PANEL)
+    fila_botones.pack(pady=16)
+    crear_boton(fila_botones, "Guardar cambios", guardar, COLOR_VERDE).pack(side="left", padx=5)
+    crear_boton(fila_botones, "Cancelar", dialogo.destroy, COLOR_AZUL_OSCURO).pack(side="left", padx=5)
 
 
 # Arranque: ejecutar solo esta versión de la interfaz.
