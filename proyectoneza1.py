@@ -1764,22 +1764,26 @@ def construir_panel(rol, titulo, opciones):
 
     tk.Label(
         lateral, text="NAVEGACIÓN", bg=COLOR_AZUL_OSCURO, fg=COLOR_DORADO,
-        font=(FUENTE_TEXTO, 11, "bold")
-    ).pack(fill="x", padx=16, pady=(22, 12), anchor="w")
+        font=(FUENTE_TEXTO, 10, "bold")
+    ).pack(fill="x", padx=16, pady=(14, 6), anchor="w")
 
+    # --- BOTONES SIN SCROLL, MÁS COMPACTOS PARA QUE QUEPAN TODOS ---
     for texto, comando in opciones:
+        # Acorta el texto largo para que no se corte
+        if texto == "Importar o exportar archivos":
+            texto = "Importar / Exportar"
         tk.Button(
             lateral, text=texto, command=comando,
             bg=COLOR_AZUL_OSCURO, fg="white", activebackground=COLOR_AZUL,
             activeforeground="white", font=(FUENTE_TEXTO, 10, "bold"),
-            relief="flat", anchor="w", padx=18, pady=12, cursor="hand2"
-        ).pack(fill="x", padx=8, pady=2)
+            relief="flat", anchor="w", padx=16, pady=6, cursor="hand2",
+            wraplength=195, justify="left"
+        ).pack(fill="x", padx=6, pady=1)
 
-    tk.Label(
-        lateral, text="SAT NEZA HQX\nControl escolar", bg=COLOR_AZUL_OSCURO,
-        fg="#C5D1E0", font=(FUENTE_TEXTO, 9), justify="left"
-    ).pack(side="bottom", fill="x", padx=18, pady=14)
+    # Empuja el pie hasta abajo
+    tk.Frame(lateral, bg=COLOR_AZUL_OSCURO).pack(fill="both", expand=True)
 
+    # --- PIE FIJO ---
     tk.Button(
         lateral,
         text="↩  Cerrar sesión",
@@ -1790,11 +1794,14 @@ def construir_panel(rol, titulo, opciones):
         activeforeground="white",
         font=(FUENTE_TEXTO, 10, "bold"),
         relief="flat",
-        padx=16,
-        pady=11,
-        cursor="hand2",
+        padx=16, pady=10, cursor="hand2",
         anchor="w"
-    ).pack(side="bottom", fill="x", padx=10, pady=(8, 10))
+    ).pack(fill="x", padx=10, pady=(6, 6))
+
+    tk.Label(
+        lateral, text="SAT NEZA HQX\nControl escolar", bg=COLOR_AZUL_OSCURO,
+        fg="#C5D1E0", font=(FUENTE_TEXTO, 9), justify="left"
+    ).pack(fill="x", padx=18, pady=(0, 12))
 
     area_contenido = tk.Frame(cuerpo, bg=COLOR_FONDO)
     area_contenido.pack(side="left", fill="both", expand=True, padx=18, pady=16)
@@ -1803,7 +1810,6 @@ def construir_panel(rol, titulo, opciones):
         font=(FUENTE_TITULO, 22, "bold")
     ).pack(anchor="w", pady=(2, 14))
     return area_contenido
-
 
 def crear_tabla(parent, columnas, anchos=None, altura=15):
     estilo = ttk.Style()
@@ -4781,6 +4787,7 @@ def consultar_notificaciones():
         "FROM notificaciones n "
         "LEFT JOIN grupos g ON g.id_grupo=n.id_grupo "
         "LEFT JOIN alumnos a ON a.id_alumno=n.id_alumno "
+        "WHERE n.leida=0 "
         "ORDER BY n.fecha_creacion DESC, n.id_notificacion DESC LIMIT 250",
         obtener=True
     ) or []
@@ -4893,37 +4900,88 @@ def vista_notificaciones_director():
 
     tabla.bind("<<TreeviewSelect>>", mostrar_detalle)
 
-    def ir_al_origen(_evento=None):
-        seleccion = tabla.selection()
-        if not seleccion:
-            return
-        # Buscar la fila completa (con tipo y grupo) para saber a dónde ir
-        for fila in consultar_notificaciones():
-            if str(fila["id_notificacion"]) == seleccion[0]:
-                navegar_desde_notificacion(fila)
+    def mostrar_archivo_notificaciones():
+        """Ventanita con las notificaciones archivadas de días pasados."""
+        ventana_archivo = tk.Toplevel(ventana)
+        ventana_archivo.title("Notificaciones archivadas")
+        ventana_archivo.geometry("900x450")
+        ventana_archivo.configure(bg=COLOR_PANEL)
+        ventana_archivo.transient(ventana)
+
+        tk.Label(
+            ventana_archivo, text="Notificaciones archivadas de días pasados",
+            bg=COLOR_PANEL, fg=COLOR_AZUL, font=(FUENTE_TITULO, 16, "bold")
+        ).pack(anchor="w", padx=14, pady=(12, 4))
+        tk.Label(
+            ventana_archivo, text="Son las que ya abriste con doble clic y que no son de hoy.",
+            bg=COLOR_PANEL, fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 10)
+        ).pack(anchor="w", padx=14, pady=(0, 10))
+
+        archivadas = ejecutar_sql(
+            "SELECT n.fecha_creacion, n.nivel, COALESCE(g.nombre,'—') AS grupo, "
+            "CASE WHEN a.id_alumno IS NULL THEN '—' "
+            "ELSE CONCAT(a.numero_lista, '. ', a.nombre, ' ', a.apellido) END AS alumno, "
+            "n.titulo, n.mensaje "
+            "FROM notificaciones n "
+            "LEFT JOIN grupos g ON g.id_grupo=n.id_grupo "
+            "LEFT JOIN alumnos a ON a.id_alumno=n.id_alumno "
+            "WHERE n.leida=1 "
+            "ORDER BY n.fecha_creacion DESC LIMIT 250",
+            obtener=True
+        ) or []
+
+        tabla_archivo = crear_tabla(
+            ventana_archivo,
+            ("Fecha", "Nivel", "Grupo", "Alumno", "Notificación"),
+            (135, 85, 70, 220, 300),
+            11
+        )
+        detalle_archivo = tk.Label(
+            ventana_archivo, text="Selecciona una para ver su descripción.",
+            bg=COLOR_PANEL, fg=COLOR_TEXTO, justify="left",
+            anchor="w", wraplength=860, padx=12, pady=10
+        )
+        detalle_archivo.pack(fill="x", padx=14, pady=(6, 6))
+
+        for fila in archivadas:
+            fecha = fila["fecha_creacion"].strftime("%d/%m/%Y %H:%M") if fila["fecha_creacion"] else ""
+            tabla_archivo.insert("", "end", values=(
+                fecha, fila["nivel"] or "Normal", fila["grupo"], fila["alumno"], fila["titulo"]
+            ))
+
+        def ver_detalle_archivo(_evento=None):
+            sel = tabla_archivo.selection()
+            if not sel:
                 return
+            indice = tabla_archivo.index(sel[0])
+            if 0 <= indice < len(archivadas):
+                f = archivadas[indice]
+                detalle_archivo.config(text=f"{f['titulo']}\n{f['mensaje']}")
 
-    tabla.bind("<Double-1>", ir_al_origen)
+        tabla_archivo.bind("<<TreeviewSelect>>", ver_detalle_archivo)
+        crear_boton(ventana_archivo, "Cerrar", ventana_archivo.destroy, COLOR_AZUL_OSCURO).pack(pady=10)
 
-    def marcar_seleccionada():
+    def ir_al_origen(_evento=None):
+        """Doble clic: archiva la notificación y abre la ventanita de archivadas."""
         seleccion = tabla.selection()
         if not seleccion:
-            messagebox.showwarning("Notificaciones", "Selecciona una notificación.")
             return
         ejecutar_sql(
             "UPDATE notificaciones SET leida=1 WHERE id_notificacion=%s",
             (int(seleccion[0]),)
         )
         mostrar_director("Notificaciones")
+        mostrar_archivo_notificaciones()
+
+    tabla.bind("<Double-1>", ir_al_origen)
 
     def marcar_todas():
         ejecutar_sql("UPDATE notificaciones SET leida=1 WHERE leida=0")
         mostrar_director("Notificaciones")
 
-    crear_boton(barra, "Marcar seleccionada como leída", marcar_seleccionada, COLOR_AZUL).pack(side="left", padx=(0, 7))
     crear_boton(barra, "Marcar todas como leídas", marcar_todas, COLOR_VERDE).pack(side="left", padx=(0, 7))
+    crear_boton(barra, "Ver archivadas", mostrar_archivo_notificaciones, COLOR_AZUL_OSCURO).pack(side="left", padx=(0, 7))
     crear_boton(barra, "Actualizar", lambda: mostrar_director("Notificaciones"), COLOR_AZUL_OSCURO).pack(side="left")
-
 
 def refrescar_tabla_alumnos_sin_reconstruir():
     """Actualiza las filas existentes sin destruir ni volver a dibujar la pantalla."""
@@ -5651,17 +5709,48 @@ def generar_carta_alumno_seleccionado():
                 (id_reporte,), True
             )
             if existente:
-                decision = messagebox.askyesnocancel(
-                    "Carta Compromiso",
-                    "Este alumno ya tiene una carta generada para su último reporte.\n\n"
-                    "Sí = abrir la existente\nNo = generar una nueva\nCancelar = salir",
-                    parent=dialogo)
-                if decision is None:
+                # Ventanita propia con sus 3 botones
+                decision = {"valor": "salir"}
+
+                ventana_existe = tk.Toplevel(dialogo)
+                ventana_existe.title("Carta Compromiso")
+                ventana_existe.geometry("420x210")
+                ventana_existe.configure(bg=COLOR_PANEL)
+                ventana_existe.transient(dialogo)
+                ventana_existe.grab_set()
+
+                tk.Label(
+                    ventana_existe, text="Carta Compromiso",
+                    font=(FUENTE_TITULO, 16, "bold"),
+                    bg=COLOR_PANEL, fg=COLOR_AZUL
+                ).pack(pady=(16, 6))
+                tk.Label(
+                    ventana_existe,
+                    text="Este alumno ya tiene una carta generada\npara su último reporte.\n\n¿Qué quieres hacer?",
+                    bg=COLOR_PANEL, fg=COLOR_TEXTO,
+                    font=(FUENTE_TEXTO, 11), justify="center"
+                ).pack(pady=(0, 14))
+
+                fila_existe = tk.Frame(ventana_existe, bg=COLOR_PANEL)
+                fila_existe.pack()
+
+                def elegir(valor):
+                    decision["valor"] = valor
+                    ventana_existe.destroy()
+
+                crear_boton(fila_existe, "Abrir la existente", lambda: elegir("abrir"), COLOR_AZUL).pack(side="left", padx=4)
+                crear_boton(fila_existe, "Generar nueva", lambda: elegir("nueva"), COLOR_VERDE).pack(side="left", padx=4)
+                crear_boton(fila_existe, "Salir", lambda: elegir("salir"), COLOR_AZUL_OSCURO).pack(side="left", padx=4)
+
+                dialogo.wait_window(ventana_existe)
+
+                if decision["valor"] == "salir":
                     return
-                if decision:
+                if decision["valor"] == "abrir":
                     dialogo.destroy()
                     abrir_carta_compromiso(existente[0]["id_carta"])
                     return
+                # Si es "nueva", sigue abajo y genera otra
                 id_reporte = None  # carta nueva: no reutiliza la anterior
         if conteo["grave"] >= 1:
             motivo_generacion = f"{conteo['grave']} incidencia(s) Grave(s)"
