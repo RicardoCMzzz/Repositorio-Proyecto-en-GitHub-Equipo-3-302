@@ -4375,8 +4375,8 @@ def mostrar_cambiar_clave_director():
         return
     parent = construir_panel("DIRECTIVO", "Seguridad de la cuenta", (
         ("Volver al panel", lambda: navegar_director("Inicio")),
-        ("Alumnos", lambda: mostrar_director("Alumnos")),
-        ("Grupos y docentes", lambda: mostrar_director("Docentes"))
+        ("Alumnos", lambda: mostrar_director),
+        ("Grupos y docentes", lambda: mostrar_director("Docentes")
     ))
     tarjeta = tk.Frame(parent, bg=COLOR_PANEL, padx=25, pady=20)
     tarjeta.pack(fill="x", pady=8)
