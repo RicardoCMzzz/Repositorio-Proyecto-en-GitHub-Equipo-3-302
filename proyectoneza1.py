@@ -163,6 +163,11 @@ PALETAS_TEMA = {
         "tarjeta_inicio_valor": "#102E4F", "tarjeta_inicio_borde": "#91ABC5"
     }
 }
+
+    # ===== BOTON VOLVER ABAJO =====
+    abajo = tk.Frame(parent, bg=COLOR_FONDO)
+    abajo.pack(fill="x", pady=(12, 0))
+    tk.Button(abajo, text="← Volver", bg="#0B7AEA", fg="white", font=(FUENTE_TEXTO, 10, "bold"), relief="flat", padx=12, pady=8, cursor="hand2", command=volver_menu_principal).pack(side="left")
 ARCHIVO_PREFERENCIA_TEMA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "preferencia_tema.json")
 MODO_OSCURO = True
 
