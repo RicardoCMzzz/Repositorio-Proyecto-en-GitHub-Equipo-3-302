@@ -113,6 +113,7 @@ CREATE TABLE inscripciones (
     Fecha_inscripcion DATE NOT NULL,
     FOREIGN KEY (id_alumno)
     REFERENCES alumnos(id_alumno)
+);
 
 CREATE TABLE IF NOT EXISTS cartas_compromisos (
 id_carta BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -223,6 +224,8 @@ def alternar_tema():
     aplicar_paleta_tema()
     guardar_preferencia_tema()
     ventana.configure(bg=COLOR_FONDO)
+    # El cambio de tema sí reconstruye la pantalla para actualizar todos los colores.
+    limpiar_ventana()
     if usuario_actual_id is not None:
         if str(rol_actual or "").lower() == "directivo":
             mostrar_director(vista_actual)
@@ -470,6 +473,9 @@ grupos = {}
 usuario_actual_id = None
 rol_actual = None
 nombre_usuario_actual = None
+mensaje_bienvenida_sesion = None
+panel_rol_actual = None
+panel_opciones_actuales = None
 boton_notificaciones_header = None
 etiqueta_notificaciones_dashboard = None
 tabla_notificaciones_actual = None
@@ -1730,6 +1736,7 @@ def obtener_alumnos():
 def limpiar_ventana():
     global area_contenido, tabla_alumnos_actual
     global boton_notificaciones_header, etiqueta_notificaciones_dashboard, tabla_notificaciones_actual
+    global panel_rol_actual, panel_opciones_actuales
     for widget in ventana.winfo_children():
         widget.destroy()
     area_contenido = None
@@ -1737,6 +1744,8 @@ def limpiar_ventana():
     boton_notificaciones_header = None
     etiqueta_notificaciones_dashboard = None
     tabla_notificaciones_actual = None
+    panel_rol_actual = None
+    panel_opciones_actuales = None
 
 
 def obtener_grupos_disponibles():
@@ -1750,10 +1759,34 @@ def obtener_grupos_disponibles():
 
 
 def construir_panel(rol, titulo, opciones):
-    """Construye encabezado, barra lateral persistente y zona de trabajo."""
-    global area_contenido
+    """Conserva encabezado y navegación; actualiza solamente el área central."""
+    global area_contenido, panel_rol_actual, panel_opciones_actuales
+    global tabla_alumnos_actual, etiqueta_notificaciones_dashboard, tabla_notificaciones_actual
+
+    firma_opciones = tuple(texto for texto, _comando in opciones)
+    rol_panel = str(rol).upper()
+
+    # Cuando el rol y las opciones laterales no cambian, se reutiliza el marco.
+    if (area_contenido is not None
+            and panel_rol_actual == rol_panel
+            and panel_opciones_actuales == firma_opciones):
+        try:
+            if area_contenido.winfo_exists():
+                for widget in area_contenido.winfo_children():
+                    widget.destroy()
+                tk.Label(
+                    area_contenido, text=titulo, bg=COLOR_FONDO, fg=COLOR_TEXTO,
+                    font=(FUENTE_TITULO, 22, "bold")
+                ).pack(anchor="w", pady=(2, 14))
+                tabla_alumnos_actual = None
+                etiqueta_notificaciones_dashboard = None
+                tabla_notificaciones_actual = None
+                return area_contenido
+        except tk.TclError:
+            pass
+
     limpiar_ventana()
-    mostrar_encabezado("SAT NEZA HQX", rol.upper())
+    mostrar_encabezado("SAT NEZA HQX", rol_panel)
 
     cuerpo = tk.Frame(ventana, bg=COLOR_FONDO)
     cuerpo.pack(fill="both", expand=True)
@@ -1767,9 +1800,7 @@ def construir_panel(rol, titulo, opciones):
         font=(FUENTE_TEXTO, 10, "bold")
     ).pack(fill="x", padx=16, pady=(14, 6), anchor="w")
 
-    # --- BOTONES SIN SCROLL, MÁS COMPACTOS PARA QUE QUEPAN TODOS ---
     for texto, comando in opciones:
-        # Acorta el texto largo para que no se corte
         if texto == "Importar o exportar archivos":
             texto = "Importar / Exportar"
         tk.Button(
@@ -1780,22 +1811,13 @@ def construir_panel(rol, titulo, opciones):
             wraplength=195, justify="left"
         ).pack(fill="x", padx=6, pady=1)
 
-    # Empuja el pie hasta abajo
     tk.Frame(lateral, bg=COLOR_AZUL_OSCURO).pack(fill="both", expand=True)
 
-    # --- PIE FIJO ---
     tk.Button(
-        lateral,
-        text="↩  Cerrar sesión",
-        command=mostrar_login,
-        bg=COLOR_ROJO,
-        fg="white",
-        activebackground=COLOR_ROJO,
-        activeforeground="white",
-        font=(FUENTE_TEXTO, 10, "bold"),
-        relief="flat",
-        padx=16, pady=10, cursor="hand2",
-        anchor="w"
+        lateral, text="↩  Cerrar sesión", command=mostrar_login,
+        bg=COLOR_ROJO, fg="white", activebackground=COLOR_ROJO,
+        activeforeground="white", font=(FUENTE_TEXTO, 10, "bold"),
+        relief="flat", padx=16, pady=10, cursor="hand2", anchor="w"
     ).pack(fill="x", padx=10, pady=(6, 6))
 
     tk.Label(
@@ -1806,9 +1828,12 @@ def construir_panel(rol, titulo, opciones):
     area_contenido = tk.Frame(cuerpo, bg=COLOR_FONDO)
     area_contenido.pack(side="left", fill="both", expand=True, padx=18, pady=16)
     tk.Label(
-        area_contenido, text=titulo, bg=COLOR_FONDO, fg="white",
+        area_contenido, text=titulo, bg=COLOR_FONDO, fg=COLOR_TEXTO,
         font=(FUENTE_TITULO, 22, "bold")
     ).pack(anchor="w", pady=(2, 14))
+
+    panel_rol_actual = rol_panel
+    panel_opciones_actuales = firma_opciones
     return area_contenido
 
 def crear_tabla(parent, columnas, anchos=None, altura=15):
@@ -2635,7 +2660,7 @@ def vista_lista_docentes():
             crear_boton(fila_asignar, "Asignar al docente seleccionado", asignar, COLOR_VERDE).pack(side="left", padx=8)
 
 
-def vista_tabla_alumnos(parent, mostrar_selector=True):
+def vista_tabla_alumnos(parent, mostrar_selector=True, solo_consulta=False):
     global tabla_alumnos_actual
     if mostrar_selector and str(rol_actual or "").lower() == "directivo":
         fila = tk.Frame(parent, bg=COLOR_FONDO)
@@ -2658,20 +2683,21 @@ def vista_tabla_alumnos(parent, mostrar_selector=True):
     tk.Label(parent, text=f"Lista de alumnos · {date.today().strftime('%d/%m/%Y')}",
              bg=COLOR_FONDO, fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 10)).pack(anchor="w")
 
-    acciones = tk.Frame(parent, bg=COLOR_FONDO)
-    acciones.pack(fill="x", pady=7)
-    crear_boton(acciones, "Presente", lambda: guardar_asistencia_seleccionada("Presente"), COLOR_VERDE).pack(side="left", padx=3)
-    crear_boton(acciones, "Retardo", lambda: guardar_asistencia_seleccionada("Retardo"), "#946200").pack(side="left", padx=3)
-    crear_boton(acciones, "Falta", lambda: guardar_asistencia_seleccionada("Falta"), COLOR_ROJO).pack(side="left", padx=3)
-    crear_boton(acciones, "Justificante", abrir_formulario_justificante, COLOR_AZUL_OSCURO).pack(side="left", padx=3)
-    crear_boton(acciones, "Incidencia", abrir_formulario_incidencia, COLOR_AZUL).pack(side="left", padx=3)
-    crear_boton(acciones, "Agregar alumno", agregar_alumno, COLOR_VERDE).pack(side="left", padx=3)
-    if str(rol_actual or "").lower() == "directivo":
-        crear_boton(acciones, "Importar CSV", importar_alumnos_csv, COLOR_AZUL_OSCURO).pack(side="left", padx=3)
-        crear_boton(acciones, "Dar de baja", dar_de_baja_alumno_seleccionado, COLOR_ROJO).pack(side="left", padx=3)
-        fila_carta = tk.Frame(parent, bg=COLOR_FONDO)
-        fila_carta.pack(fill="x", pady=(0, 4))
-        crear_boton(fila_carta, "📄 Generar carta compromiso", generar_carta_alumno_seleccionado, "#6A1B9A").pack(side="left", padx=3)
+    if not solo_consulta:
+        acciones = tk.Frame(parent, bg=COLOR_FONDO)
+        acciones.pack(fill="x", pady=7)
+        crear_boton(acciones, "Presente", lambda: guardar_asistencia_seleccionada("Presente"), COLOR_VERDE).pack(side="left", padx=3)
+        crear_boton(acciones, "Retardo", lambda: guardar_asistencia_seleccionada("Retardo"), "#946200").pack(side="left", padx=3)
+        crear_boton(acciones, "Falta", lambda: guardar_asistencia_seleccionada("Falta"), COLOR_ROJO).pack(side="left", padx=3)
+        crear_boton(acciones, "Justificante", abrir_formulario_justificante, COLOR_AZUL_OSCURO).pack(side="left", padx=3)
+        crear_boton(acciones, "Incidencia", abrir_formulario_incidencia, COLOR_AZUL).pack(side="left", padx=3)
+        crear_boton(acciones, "Agregar alumno", agregar_alumno, COLOR_VERDE).pack(side="left", padx=3)
+        if str(rol_actual or "").lower() == "directivo":
+            crear_boton(acciones, "Importar CSV", importar_alumnos_csv, COLOR_AZUL_OSCURO).pack(side="left", padx=3)
+            crear_boton(acciones, "Dar de baja", dar_de_baja_alumno_seleccionado, COLOR_ROJO).pack(side="left", padx=3)
+            fila_carta = tk.Frame(parent, bg=COLOR_FONDO)
+            fila_carta.pack(fill="x", pady=(0, 4))
+            crear_boton(fila_carta, "📄 Generar carta compromiso", generar_carta_alumno_seleccionado, "#6A1B9A").pack(side="left", padx=3)
 
     tabla = crear_tabla(
         parent,
@@ -3660,12 +3686,12 @@ def mostrar_director(vista="Inicio"):
     vista_actual = vista
     opciones = (
         ("Inicio", lambda: navegar_director("Inicio")),
-        ("Alumnos", lambda: mostrar_director("Alumnos")),
-        ("Grupos y docentes", lambda: mostrar_director("Docentes")),
+        ("Alumnos", lambda: navegar_director("Alumnos")),
+        ("Grupos y docentes", lambda: navegar_director("Docentes")),
         ("Notificaciones", lambda: navegar_director("Notificaciones")),
         ("Reportes e incidencias", lambda: navegar_director("Reportes e incidencias")),
-        ("Justificantes", lambda: mostrar_director("Justificantes")),
-        ("Calendario", lambda: mostrar_director("Calendario")),
+        ("Justificantes", lambda: navegar_director("Justificantes")),
+        ("Calendario", lambda: navegar_director("Calendario")),
         ("Cambiar contraseña", mostrar_cambiar_clave_director),
         ("Importar o exportar archivos", lambda: navegar_director("Importar o exportar")),
     )
@@ -3729,8 +3755,8 @@ def mostrar_profesor(vista="Inicio"):
     }
     construir_panel("DOCENTE", titulos.get(vista, "Panel docente"), opciones)
     if vista == "Inicio":
-        agregar_bienvenida(area_contenido, "docente", grupo_docente_nombre)
-    if vista in ("Inicio", "Asistencias"):
+        vista_tabla_alumnos(area_contenido, False, solo_consulta=True)
+    elif vista == "Asistencias":
         vista_tabla_alumnos(area_contenido, False)
     elif vista == "Justificantes":
         vista_justificantes_tabla()
@@ -4373,51 +4399,199 @@ def mostrar_reporte_conducta_director():
 
 
 def mostrar_cambiar_clave_director():
+    """Seguridad: el Director cambia su clave y restablece las de sus docentes."""
     global vista_actual
     vista_actual = "Seguridad"
     if not es_director_autorizado():
-        messagebox.showerror("Acceso restringido", "Solo el Director puede cambiar esta contraseña.")
+        messagebox.showerror("Acceso restringido", "Solo el Director puede administrar contraseñas.")
         mostrar_login()
         return
-    parent = construir_panel("DIRECTIVO", "Seguridad de la cuenta", (
-        ("Volver al panel", lambda: navegar_director("Inicio")),
-        ("Alumnos", lambda: mostrar_director("Alumnos")),
-        ("Grupos y docentes", lambda: mostrar_director("Docentes")),
-    ))
-    tarjeta = tk.Frame(parent, bg=COLOR_PANEL, padx=25, pady=20)
-    tarjeta.pack(fill="x", pady=8)
-    campos = {}
-    for etiqueta, llave in (("Contraseña actual", "actual"), ("Nueva contraseña", "nueva"),
-                            ("Confirmar nueva contraseña", "confirmar")):
-        tk.Label(tarjeta, text=etiqueta, bg=COLOR_PANEL, fg=COLOR_TEXTO,
-                 font=(FUENTE_TEXTO, 10, "bold")).pack(anchor="w", pady=(7, 2))
-        campo = tk.Entry(tarjeta, show="*", font=(FUENTE_TEXTO, 11))
-        campo.pack(fill="x", ipady=5)
-        campos[llave] = campo
-    aviso = tk.Label(tarjeta, text="", bg=COLOR_PANEL, fg=COLOR_ROJO)
-    aviso.pack(anchor="w", pady=5)
 
-    def guardar():
-        actual, nueva, confirmar = (campos[k].get() for k in ("actual", "nueva", "confirmar"))
+    parent = construir_panel(
+        "DIRECTIVO", "Seguridad y administración de contraseñas",
+        (("Volver al panel", lambda: navegar_director("Inicio")),)
+    )
+
+    tarjeta_propia = tk.Frame(parent, bg=COLOR_PANEL, padx=20, pady=15,
+                              highlightbackground=COLOR_BORDE, highlightthickness=1)
+    tarjeta_propia.pack(fill="x", pady=(0, 10))
+    tk.Label(tarjeta_propia, text="Contraseña del Director", bg=COLOR_PANEL,
+             fg=COLOR_AZUL, font=(FUENTE_TITULO, 15, "bold")).pack(anchor="w")
+    tk.Label(tarjeta_propia, text="Cambia la contraseña de tu propia cuenta.", bg=COLOR_PANEL,
+             fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 9)).pack(anchor="w", pady=(2, 7))
+
+    campos = {}
+    fila_campos = tk.Frame(tarjeta_propia, bg=COLOR_PANEL)
+    fila_campos.pack(fill="x")
+    for columna, (etiqueta, llave) in enumerate((
+        ("Contraseña actual", "actual"),
+        ("Nueva contraseña", "nueva"),
+        ("Confirmar nueva contraseña", "confirmar")
+    )):
+        bloque = tk.Frame(fila_campos, bg=COLOR_PANEL)
+        bloque.grid(row=0, column=columna, sticky="ew", padx=(0, 9))
+        tk.Label(bloque, text=etiqueta, bg=COLOR_PANEL, fg=COLOR_TEXTO,
+                 font=(FUENTE_TEXTO, 9, "bold")).pack(anchor="w")
+        entrada = tk.Entry(bloque, show="*", font=(FUENTE_TEXTO, 10), relief="solid", bd=1)
+        entrada.pack(fill="x", ipady=5, pady=(3, 0))
+        campos[llave] = entrada
+        fila_campos.grid_columnconfigure(columna, weight=1)
+
+    aviso_propio = tk.Label(tarjeta_propia, text="", bg=COLOR_PANEL, fg=COLOR_ROJO,
+                            font=(FUENTE_TEXTO, 9, "bold"))
+    aviso_propio.pack(anchor="w", pady=(5, 0))
+
+    def guardar_clave_director():
+        actual = campos["actual"].get()
+        nueva = campos["nueva"].get()
+        confirmar = campos["confirmar"].get()
         if not all((actual, nueva, confirmar)):
-            aviso.config(text="Completa todos los campos.")
+            aviso_propio.config(text="Completa los tres campos.", fg=COLOR_ROJO)
             return
         if len(nueva) < 8:
-            aviso.config(text="La nueva contraseña debe tener al menos 8 caracteres.")
+            aviso_propio.config(text="La nueva contraseña debe tener al menos 8 caracteres.", fg=COLOR_ROJO)
             return
         if nueva != confirmar:
-            aviso.config(text="Las contraseñas no coinciden.")
+            aviso_propio.config(text="Las contraseñas no coinciden.", fg=COLOR_ROJO)
             return
-        filas = ejecutar_sql("SELECT contrasena FROM usuarios WHERE id_usuario=%s", (usuario_actual_id,), True)
+        filas = ejecutar_sql(
+            "SELECT contrasena FROM usuarios WHERE id_usuario=%s",
+            (usuario_actual_id,), True
+        )
         if not filas or not comprobar_clave(actual, filas[0]["contrasena"]):
-            aviso.config(text="La contraseña actual es incorrecta.")
+            aviso_propio.config(text="La contraseña actual es incorrecta.", fg=COLOR_ROJO)
             return
-        ok = ejecutar_sql("UPDATE usuarios SET contrasena=%s WHERE id_usuario=%s",
-                          (crear_hash(nueva), usuario_actual_id))
+        ok = ejecutar_sql(
+            "UPDATE usuarios SET contrasena=%s WHERE id_usuario=%s",
+            (crear_hash(nueva), usuario_actual_id)
+        )
         if ok is not None:
-            messagebox.showinfo("Seguridad", "La contraseña se actualizó correctamente.")
-            mostrar_director("Inicio")
-    crear_boton(tarjeta, "Guardar nueva contraseña", guardar, COLOR_VERDE).pack(anchor="w", pady=10)
+            for entrada in campos.values():
+                entrada.delete(0, "end")
+            aviso_propio.config(text="Tu contraseña se actualizó correctamente.", fg=COLOR_VERDE)
+            messagebox.showinfo("Seguridad", "La contraseña del Director se actualizó correctamente.")
+
+    crear_boton(tarjeta_propia, "Cambiar mi contraseña", guardar_clave_director, COLOR_VERDE).pack(anchor="w", pady=(8, 0))
+
+    tarjeta_docentes = tk.Frame(parent, bg=COLOR_PANEL, padx=20, pady=15,
+                                highlightbackground=COLOR_BORDE, highlightthickness=1)
+    tarjeta_docentes.pack(fill="both", expand=True, pady=(0, 5))
+    tk.Label(tarjeta_docentes, text="Cuentas de los seis docentes", bg=COLOR_PANEL,
+             fg=COLOR_AZUL, font=(FUENTE_TITULO, 15, "bold")).pack(anchor="w")
+    tk.Label(
+        tarjeta_docentes,
+        text="Aquí puedes consultar los usuarios y grupos. Las contraseñas anteriores no se pueden recuperar porque se guardan protegidas; puedes establecer una nueva para cada docente.",
+        bg=COLOR_PANEL, fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 9),
+        wraplength=900, justify="left"
+    ).pack(anchor="w", pady=(2, 8))
+
+    tabla_docentes = crear_tabla(
+        tarjeta_docentes, ("Grupo", "Nombre del docente", "Usuario", "Estado"),
+        (90, 250, 200, 110), altura=6
+    )
+    filas_docentes = ejecutar_sql(
+        "SELECT d.id_docente, d.id_usuario, d.nombre, d.apellido, "
+        "g.nombre AS grupo, u.usuario, u.estado "
+        "FROM docentes d INNER JOIN usuarios u ON u.id_usuario=d.id_usuario "
+        "LEFT JOIN grupos g ON g.id_grupo=d.id_grupo "
+        "WHERE u.rol='Profesor' ORDER BY g.nombre",
+        obtener=True
+    )
+    for fila in filas_docentes or []:
+        nombre = " ".join(x for x in (fila.get("nombre") or "", fila.get("apellido") or "") if x).strip()
+        tabla_docentes.insert(
+            "", "end", iid=str(fila["id_docente"]),
+            values=(fila.get("grupo") or "Sin grupo", nombre or "Sin nombre",
+                    fila.get("usuario") or "—", fila.get("estado") or "—")
+        )
+
+    def restablecer_clave_docente():
+        seleccion = tabla_docentes.selection()
+        if not seleccion:
+            messagebox.showwarning("Restablecer contraseña", "Selecciona primero un docente.")
+            return
+        docente_id = int(seleccion[0])
+        encontrado = next((f for f in (filas_docentes or []) if int(f["id_docente"]) == docente_id), None)
+        if not encontrado:
+            messagebox.showerror("Restablecer contraseña", "No se encontró la cuenta seleccionada.")
+            return
+        usuario_docente = encontrado.get("usuario") or ""
+        nombre_docente = " ".join(x for x in (encontrado.get("nombre") or "", encontrado.get("apellido") or "") if x).strip()
+
+        dialogo = tk.Toplevel(ventana)
+        dialogo.title("Cambiar contraseña docente")
+        dialogo.geometry("440x310")
+        dialogo.resizable(False, False)
+        dialogo.configure(bg=COLOR_PANEL)
+        dialogo.transient(ventana)
+        dialogo.grab_set()
+
+        encabezado = tk.Frame(dialogo, bg=COLOR_AZUL_OSCURO, padx=18, pady=12)
+        encabezado.pack(fill="x")
+        tk.Label(encabezado, text="RESTABLECER CONTRASEÑA", bg=COLOR_AZUL_OSCURO,
+                 fg="white", font=(FUENTE_TEXTO, 11, "bold")).pack(anchor="w")
+        cuerpo = tk.Frame(dialogo, bg=COLOR_PANEL, padx=22, pady=15)
+        cuerpo.pack(fill="both", expand=True)
+        tk.Label(cuerpo, text=f"Docente: {nombre_docente or 'Sin nombre'} · {encontrado.get('grupo') or 'Sin grupo'}",
+                 bg=COLOR_PANEL, fg=COLOR_TEXTO, font=(FUENTE_TEXTO, 10, "bold")).pack(anchor="w")
+        tk.Label(cuerpo, text=f"Usuario: {usuario_docente}", bg=COLOR_PANEL,
+                 fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 9)).pack(anchor="w", pady=(2, 9))
+
+        tk.Label(cuerpo, text="Nueva contraseña", bg=COLOR_PANEL, fg=COLOR_TEXTO,
+                 font=(FUENTE_TEXTO, 9, "bold")).pack(anchor="w")
+        entrada_nueva = tk.Entry(cuerpo, show="*", font=(FUENTE_TEXTO, 11), relief="solid", bd=1)
+        entrada_nueva.pack(fill="x", ipady=5, pady=(3, 8))
+        tk.Label(cuerpo, text="Confirmar nueva contraseña", bg=COLOR_PANEL, fg=COLOR_TEXTO,
+                 font=(FUENTE_TEXTO, 9, "bold")).pack(anchor="w")
+        entrada_confirmar = tk.Entry(cuerpo, show="*", font=(FUENTE_TEXTO, 11), relief="solid", bd=1)
+        entrada_confirmar.pack(fill="x", ipady=5, pady=(3, 5))
+        aviso = tk.Label(cuerpo, text="", bg=COLOR_PANEL, fg=COLOR_ROJO,
+                         font=(FUENTE_TEXTO, 9, "bold"))
+        aviso.pack(anchor="w")
+
+        def guardar_nueva_clave():
+            nueva = entrada_nueva.get()
+            confirmar = entrada_confirmar.get()
+            if not nueva or not confirmar:
+                aviso.config(text="Completa ambos campos.", fg=COLOR_ROJO)
+                return
+            if len(nueva) < 8:
+                aviso.config(text="La contraseña debe tener al menos 8 caracteres.", fg=COLOR_ROJO)
+                return
+            if nueva != confirmar:
+                aviso.config(text="Las contraseñas no coinciden.", fg=COLOR_ROJO)
+                return
+            if not es_director_autorizado():
+                messagebox.showerror("Acceso restringido", "La sesión del Director ya no está autorizada.", parent=dialogo)
+                dialogo.destroy()
+                mostrar_login()
+                return
+            resultado = ejecutar_sql(
+                "UPDATE usuarios SET contrasena=%s WHERE id_usuario=%s AND rol='Profesor'",
+                (crear_hash(nueva), encontrado["id_usuario"])
+            )
+            if resultado is not None:
+                dialogo.destroy()
+                messagebox.showinfo(
+                    "Contraseña restablecida",
+                    f"La contraseña de {nombre_docente or usuario_docente} se actualizó.\n\n"
+                    f"Usuario: {usuario_docente}\nNueva contraseña: {nueva}\n\n"
+                    "Esta es la nueva contraseña que debes entregar al docente."
+                )
+
+        fila_botones = tk.Frame(cuerpo, bg=COLOR_PANEL)
+        fila_botones.pack(anchor="e", pady=(8, 0))
+        crear_boton(fila_botones, "Guardar nueva contraseña", guardar_nueva_clave, COLOR_VERDE).pack(side="left", padx=(0, 6))
+        crear_boton(fila_botones, "Cancelar", dialogo.destroy, COLOR_AZUL_OSCURO).pack(side="left")
+
+    crear_boton(
+        tarjeta_docentes, "Cambiar contraseña del docente seleccionado",
+        restablecer_clave_docente, COLOR_AZUL_OSCURO
+    ).pack(anchor="w", pady=(8, 0))
+
+    if not filas_docentes:
+        tk.Label(tarjeta_docentes, text="Todavía no hay cuentas docentes registradas.",
+                 bg=COLOR_PANEL, fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 10)).pack(anchor="w", pady=8)
 
 
 def mostrar_lista(parent, altura=10):
@@ -4672,7 +4846,8 @@ def registrar_evento_asistencia(alumno, estado):
 
 
 def agregar_bienvenida(parent, tipo, grupo=None):
-    """Muestra 40 saludos aleatorios para Dirección y 40 para Docentes."""
+    """Muestra un saludo fijo durante toda la sesión del usuario."""
+    global mensaje_bienvenida_sesion
     nombre = nombre_usuario_actual or ("Director" if tipo == "director" else "Docente")
     grupo_texto = grupo or grupo_docente_nombre or "tu grupo"
 
@@ -4763,7 +4938,9 @@ def agregar_bienvenida(parent, tipo, grupo=None):
             f"¡Bienvenido, {nombre}! Que hoy no falten la paciencia, la curiosidad y las ganas de aprender en {grupo_texto}."
         )
 
-    texto = random.choice(mensajes)
+    if mensaje_bienvenida_sesion is None:
+        mensaje_bienvenida_sesion = random.choice(mensajes)
+    texto = mensaje_bienvenida_sesion
 
     banner = tk.Frame(
         parent, bg=COLOR_BANNER, padx=18, pady=13,
@@ -5048,12 +5225,13 @@ def programar_actualizacion_automatica():
 
 
 def mostrar_login():
-    """Inicio de sesión: MySQL identifica el rol y el grupo del profesor."""
+    """Inicio de sesión profesional para el Director y los seis docentes."""
     global usuario_actual_id, rol_actual, grupo_docente_id, grupo_docente_nombre, grupo_actual
-    global nombre_usuario_actual
+    global nombre_usuario_actual, mensaje_bienvenida_sesion
     usuario_actual_id = None
     rol_actual = None
     nombre_usuario_actual = None
+    mensaje_bienvenida_sesion = None
     grupo_docente_id = None
     grupo_docente_nombre = None
     limpiar_ventana()
@@ -5062,49 +5240,101 @@ def mostrar_login():
     contenedor = tk.Frame(ventana, bg=COLOR_FONDO)
     contenedor.pack(fill="both", expand=True)
 
-    # El usuario puede elegir el tema antes de iniciar sesión.
-    barra_tema_login = tk.Frame(contenedor, bg=COLOR_FONDO)
-    barra_tema_login.pack(fill="x", padx=30, pady=(18, 0))
+    # Barra superior independiente para conservar el selector de tema antes del login.
+    barra_superior = tk.Frame(contenedor, bg=COLOR_FONDO)
+    barra_superior.pack(fill="x", padx=24, pady=(14, 4))
+    tk.Label(
+        barra_superior, text="SAT NEZA HQX  ·  CONTROL ESCOLAR",
+        bg=COLOR_FONDO, fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 9, "bold")
+    ).pack(side="left")
     tk.Button(
-        barra_tema_login,
+        barra_superior,
         text="☀  Modo claro" if MODO_OSCURO else "☾  Modo oscuro",
         command=alternar_tema,
         bg=COLOR_AZUL_OSCURO, fg="white",
         activebackground=COLOR_AZUL, activeforeground="white",
-        font=(FUENTE_TEXTO, 10, "bold"), relief="flat",
-        padx=15, pady=8, cursor="hand2"
+        font=(FUENTE_TEXTO, 9, "bold"), relief="flat",
+        padx=14, pady=7, cursor="hand2"
     ).pack(side="right")
 
-    tk.Label(contenedor, text="SAT NEZA HQX", font=(FUENTE_TITULO, 34, "bold"),
-             fg=COLOR_TEXTO, bg=COLOR_FONDO).pack(pady=(22, 5))
-    tk.Label(contenedor, text="SISTEMA DE CONTROL ESCOLAR", font=(FUENTE_TEXTO, 15, "bold"),
-             fg=COLOR_DORADO, bg=COLOR_FONDO).pack(pady=(0, 12))
-    tk.Label(contenedor, text="COMPROMETIDOS CON LA EDUCACIÓN Y EL FUTURO",
-             font=(FUENTE_TEXTO, 11), fg=COLOR_SUAVE, bg=COLOR_FONDO).pack(pady=(0, 15))
+    contenido = tk.Frame(contenedor, bg=COLOR_FONDO)
+    contenido.pack(fill="both", expand=True, padx=24, pady=(8, 22))
 
-    tarjeta = tk.Frame(contenedor, bg=COLOR_PANEL, padx=48, pady=30,
-                       highlightbackground=COLOR_DORADO, highlightthickness=2)
-    tarjeta.pack(padx=20, pady=8)
-    tk.Label(tarjeta, text="Inicio de sesión", font=(FUENTE_TITULO, 27, "bold"),
-             fg=COLOR_AZUL, bg=COLOR_PANEL).pack(pady=(0, 5))
-    tk.Label(tarjeta, text="Ingresa tus credenciales para continuar", font=(FUENTE_TEXTO, 11),
-             fg=COLOR_SUAVE, bg=COLOR_PANEL).pack(pady=(0, 18))
+    # Panel de identidad institucional a la izquierda.
+    marca = tk.Frame(contenido, bg=COLOR_AZUL_OSCURO, width=340,
+                     highlightbackground=COLOR_BORDE, highlightthickness=1)
+    marca.pack(side="left", fill="y")
+    marca.pack_propagate(False)
+    tk.Label(
+        marca, text="NZ", bg=COLOR_AZUL_OSCURO, fg=COLOR_DORADO,
+        font=(FUENTE_TITULO, 56, "bold")
+    ).pack(pady=(70, 18))
+    tk.Label(
+        marca, text="PRIMARIA\nNEZAHUALCÓYOTL", bg=COLOR_AZUL_OSCURO,
+        fg="white", font=(FUENTE_TITULO, 24, "bold"), justify="center"
+    ).pack(padx=18, pady=(0, 12))
+    tk.Label(
+        marca, text="SISTEMA DE CONTROL ESCOLAR", bg=COLOR_AZUL_OSCURO,
+        fg=COLOR_DORADO, font=(FUENTE_TEXTO, 10, "bold"), justify="center"
+    ).pack(padx=16, pady=(4, 10))
+    tk.Frame(marca, bg=COLOR_DORADO, height=2, width=95).pack(pady=12)
+    tk.Label(
+        marca, text="Asistencia  •  Seguimiento  •  Gestión", bg=COLOR_AZUL_OSCURO,
+        fg="#D9E4F0", font=(FUENTE_TEXTO, 9), justify="center", wraplength=260
+    ).pack(padx=18, pady=6)
+    tk.Label(
+        marca, text="COMPROMETIDOS CON LA EDUCACIÓN Y EL FUTURO",
+        bg=COLOR_AZUL_OSCURO, fg="#D9E4F0", font=(FUENTE_TEXTO, 9, "bold"),
+        justify="center", wraplength=260
+    ).pack(side="bottom", padx=20, pady=28)
 
-    tk.Label(tarjeta, text="Usuario", font=(FUENTE_TEXTO, 11, "bold"),
-             fg=COLOR_TEXTO, bg=COLOR_PANEL).pack(anchor="w")
-    entrada_usuario = crear_campo(tarjeta, ancho=38)
-    entrada_usuario.pack(fill="x", pady=(5, 12), ipady=6)
-    tk.Label(tarjeta, text="Contraseña", font=(FUENTE_TEXTO, 11, "bold"),
-             fg=COLOR_TEXTO, bg=COLOR_PANEL).pack(anchor="w")
-    # Campo compuesto: el botón del ojo queda dentro del mismo recuadro.
+    # Panel de acceso a la derecha.
+    zona_acceso = tk.Frame(contenido, bg=COLOR_FONDO)
+    zona_acceso.pack(side="left", fill="both", expand=True, padx=(26, 8))
+    centro = tk.Frame(zona_acceso, bg=COLOR_FONDO)
+    centro.pack(expand=True)
+
+    tk.Label(
+        centro, text="Bienvenido", bg=COLOR_FONDO, fg=COLOR_TEXTO,
+        font=(FUENTE_TITULO, 29, "bold")
+    ).pack(anchor="w", pady=(0, 4))
+    tk.Label(
+        centro, text="Inicia sesión para ingresar al sistema escolar",
+        bg=COLOR_FONDO, fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 11)
+    ).pack(anchor="w", pady=(0, 17))
+
+    tarjeta = tk.Frame(
+        centro, bg=COLOR_PANEL, padx=34, pady=27,
+        highlightbackground=COLOR_BORDE, highlightthickness=1
+    )
+    tarjeta.pack(fill="x")
+    tk.Label(
+        tarjeta, text="Acceso a la plataforma", bg=COLOR_PANEL, fg=COLOR_AZUL,
+        font=(FUENTE_TITULO, 17, "bold")
+    ).pack(anchor="w", pady=(0, 4))
+    tk.Label(
+        tarjeta, text="Escribe los datos de tu cuenta autorizada.",
+        bg=COLOR_PANEL, fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 9)
+    ).pack(anchor="w", pady=(0, 17))
+
+    tk.Label(tarjeta, text="Nombre de usuario", bg=COLOR_PANEL, fg=COLOR_TEXTO,
+             font=(FUENTE_TEXTO, 10, "bold")).pack(anchor="w")
+    entrada_usuario = tk.Entry(
+        tarjeta, font=(FUENTE_TEXTO, 11), bg=COLOR_CAMPO, fg=COLOR_TEXTO,
+        insertbackground=COLOR_TEXTO, relief="solid", bd=1
+    )
+    entrada_usuario.pack(fill="x", ipady=7, pady=(5, 13))
+
+    tk.Label(tarjeta, text="Contraseña", bg=COLOR_PANEL, fg=COLOR_TEXTO,
+             font=(FUENTE_TEXTO, 10, "bold")).pack(anchor="w")
     fila_clave = tk.Frame(
         tarjeta, bg=COLOR_CAMPO, bd=1, relief="solid",
         highlightthickness=1, highlightbackground=COLOR_BORDE
     )
     fila_clave.pack(fill="x", pady=(5, 12), ipady=2)
     entrada_clave = tk.Entry(
-        fila_clave, width=32, font=(FUENTE_TEXTO, 12),
-        relief="flat", bd=0, show="*", bg=COLOR_CAMPO, fg=COLOR_TEXTO,
+        fila_clave, font=(FUENTE_TEXTO, 11), relief="flat", bd=0,
+        show="*", bg=COLOR_CAMPO, fg=COLOR_TEXTO,
         insertbackground=COLOR_TEXTO
     )
     entrada_clave.pack(side="left", fill="x", expand=True, padx=(9, 3), ipady=7)
@@ -5113,19 +5343,19 @@ def mostrar_login():
     def alternar():
         ver.set(not ver.get())
         entrada_clave.configure(show="" if ver.get() else "*")
-        ojo.configure(text="◉" if ver.get() else "👁")
+        ojo.configure(text="Ocultar" if ver.get() else "Mostrar")
 
     ojo = tk.Button(
-        fila_clave, text="👁", command=alternar, bg=COLOR_CAMPO, fg=COLOR_AZUL,
-        activebackground=COLOR_BANNER, activeforeground=COLOR_TEXTO,
-        relief="flat", bd=0, cursor="hand2", font=(FUENTE_TEXTO, 13, "bold"),
-        width=3
+        fila_clave, text="Mostrar", command=alternar, bg=COLOR_CAMPO,
+        fg=COLOR_AZUL, activebackground=COLOR_BANNER,
+        activeforeground=COLOR_TEXTO, relief="flat", bd=0,
+        cursor="hand2", font=(FUENTE_TEXTO, 8, "bold")
     )
-    ojo.pack(side="right", padx=(2, 6), pady=2)
+    ojo.pack(side="right", padx=(2, 8), pady=2)
 
     def ingresar():
         global usuario_actual_id, rol_actual, grupo_docente_id, grupo_docente_nombre, grupo_actual
-        global nombre_usuario_actual
+        global nombre_usuario_actual, mensaje_bienvenida_sesion
         usuario = entrada_usuario.get().strip()
         clave = entrada_clave.get()
         if not usuario or not clave:
@@ -5182,22 +5412,32 @@ def mostrar_login():
             ejecutar_sql("UPDATE usuarios SET contrasena=%s WHERE id_usuario=%s", (crear_hash(clave), id_usuario))
         usuario_actual_id = id_usuario
         rol_actual = cuenta[0]["rol"]
+        mensaje_bienvenida_sesion = None
         cargar_datos()
         destino("Inicio")
 
-    crear_boton(tarjeta, "Ingresar", ingresar, COLOR_AZUL_OSCURO).pack(fill="x", pady=(12, 7), ipady=7)
+    crear_boton(tarjeta, "Iniciar sesión", ingresar, COLOR_AZUL_OSCURO).pack(fill="x", pady=(7, 9), ipady=8)
     entrada_clave.bind("<Return>", lambda _evento: ingresar())
     entrada_usuario.bind("<Return>", lambda _evento: entrada_clave.focus_set())
 
     if not director_ya_registrado():
         crear_boton(tarjeta, "Crear cuenta inicial del Director", mostrar_registro, COLOR_VERDE).pack(fill="x", ipady=7)
-        tk.Label(tarjeta, text="Este registro solo está disponible una vez, durante la configuración inicial.",
-                 bg=COLOR_PANEL, fg=COLOR_SUAVE, wraplength=350, font=(FUENTE_TEXTO, 9)).pack(pady=(7, 0))
+        tk.Label(
+            tarjeta, text="El registro de Dirección solo está disponible durante la configuración inicial.",
+            bg=COLOR_PANEL, fg=COLOR_SUAVE, wraplength=400,
+            font=(FUENTE_TEXTO, 8), justify="left"
+        ).pack(anchor="w", pady=(7, 0))
     else:
-        tk.Label(tarjeta, text="Las cuentas docentes son creadas y asignadas por el Director.",
-                 bg=COLOR_PANEL, fg=COLOR_SUAVE, wraplength=350, font=(FUENTE_TEXTO, 9)).pack(pady=(7, 0))
-    tk.Label(contenedor, text="ASISTENCIA  •  RETARDOS  •  FALTAS  •  INCIDENCIAS",
-             font=(FUENTE_TEXTO, 10, "bold"), fg=COLOR_DORADO, bg=COLOR_FONDO).pack(pady=18)
+        tk.Label(
+            tarjeta, text="Las cuentas docentes son creadas y asignadas por el Director.",
+            bg=COLOR_PANEL, fg=COLOR_SUAVE, wraplength=400,
+            font=(FUENTE_TEXTO, 8), justify="left"
+        ).pack(anchor="w", pady=(5, 0))
+
+    tk.Label(
+        zona_acceso, text="ASISTENCIA  •  RETARDOS  •  FALTAS  •  INCIDENCIAS",
+        font=(FUENTE_TEXTO, 9, "bold"), fg=COLOR_DORADO, bg=COLOR_FONDO
+    ).pack(side="bottom", pady=(4, 12))
     aplicar_tema_widgets(ventana)
 
 
