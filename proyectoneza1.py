@@ -547,7 +547,7 @@ def cargar_ruta_evidencias():
                 ruta = json.load(f).get("ruta")
                 if ruta and os.path.exists(ruta):
                     return ruta
-        except:
+        except Exception:
             pass
     return os.path.join(os.path.dirname(os.path.abspath(__file__)), "Evidencias_Justificantes")
 
@@ -579,11 +579,11 @@ def cargar_carpeta_reportes():
                 ruta = f.read().strip()
                 if ruta:
                     CARPETA_REPORTES = ruta
-    except:
+    except Exception:
         pass
     try:
         os.makedirs(CARPETA_REPORTES, exist_ok=True)
-    except:
+    except Exception:
         pass
 
 def elegir_carpeta_reportes(entry=None):
@@ -595,14 +595,14 @@ def elegir_carpeta_reportes(entry=None):
         try:
             with open(ARCHIVO_CARPETA, "w", encoding="utf-8") as f:
                 f.write(ruta)
-        except:
+        except Exception:
             pass
         if entry is not None:
             try:
                 if entry.winfo_exists():
                     entry.delete(0, "end")
                     entry.insert(0, ruta)
-            except:
+            except Exception:
                 pass
         messagebox.showinfo("Carpeta lista", f"Los reportes archivados se guardarán en:\n{ruta}")
 
@@ -3762,7 +3762,7 @@ def archivar_reporte_por_id(id_reporte):
         f"ID: {id_reporte}\nFecha: {r['fecha']}\nArchivado: {date.today()}\n"
         f"Grupo: {r['grupo']}\nNo. Lista: {r['numero_lista']}\nAlumno: {alumno}\n"
         f"Nivel: {r['nivel']}\nRegistrado por: {r['registrado_por']}\nEstado: Atendido\n\n"
-        f"Descripcion:\n{r['descripcion']}\n\nSeguimiento:\n{r['seguimiento'] or 'Sin notas.'}\n"
+        f"Descripción:\n{r['descripcion']}\n\nSeguimiento:\n{r['seguimiento'] or 'Sin notas.'}\n"
     )
     try:
         with open(ruta_completa, "w", encoding="utf-8") as f:
@@ -3899,7 +3899,7 @@ def vista_exportar_reporte_director():
                     f.write("=" * 55 + "\n\n")
                     f.write("ALUMNOS\n")
                     for al in alumnos:
-                        f.write(f"{al['Numero_lista']} - {al['Nombre']} {al['Apellido']} - Matricula: {al['Matricula']}\n")
+                        f.write(f"{al['Numero_lista']} - {al['Nombre']} {al['Apellido']} - Matrícula: {al['Matricula']}\n")
                     f.write("\nJUSTIFICANTES\n")
                     for j in justs:
                         f.write(f"- {j['Fecha']} | {j['Nombre']} {j['Apellido']} | {j['Motivo']} | Evidencia: {j['Ruta_evidencia'] or 'Sin evidencia'}\n")
@@ -3955,7 +3955,7 @@ def mostrar_preview_importacion(ruta, lineas, titulo, on_confirmar):
     if ruta.lower().endswith(".pdf"):
         try:
             webbrowser.open(ruta)
-        except:
+        except Exception:
             pass
 
     ventana_prev = tk.Toplevel(ventana)
@@ -4061,7 +4061,7 @@ def vista_importar_reportes_grupo():
                                       (al[0]["Id_alumno"], fecha, nivel, desc))
                     if ok is not None: agregados += 1
                     else: omitidos += 1
-                except:
+                except Exception:
                     omitidos += 1
             messagebox.showinfo("Importación", f"Reportes agregados: {agregados}\nOmitidos: {omitidos}")
             recargar_vista_actual()
@@ -4244,7 +4244,7 @@ def vista_reporte_un_alumno():
                                           (id_alumno, fecha, motivo))
                     if ok is not None: agregados += 1
                     else: omitidos += 1
-                except: omitidos += 1
+                except Exception: omitidos += 1
             messagebox.showinfo("Importación", f"Agregados para {nombre}: {agregados}\nOmitidos: {omitidos}")
             recargar_vista_actual()
 
@@ -4744,6 +4744,9 @@ def mostrar_director(vista="Inicio"):
         "Docentes": "Grupos y docentes asignados",
         "Notificaciones": "Centro de notificaciones",
         "Reportes": "Reportes e incidencias escolares",
+        "Reportes e incidencias": "Reportes e incidencias escolares",
+        "Justificantes": "Justificantes de alumnos",
+        "Importar o exportar": "Importar y exportar archivos",
         "Calendario": "Calendario escolar",
         "Buscar alumnos": "Buscador de alumnos",
         "Historial mensual": "Historial mensual de asistencias",
