@@ -3527,7 +3527,7 @@ def vista_reportes_director():
     )
 
     if not filas:
-        vacio = tk.Frame(parent, bg="#FFFFFF", padx=20, pady=30)
+        vacio = tk.Frame(parent, bg=COLOR_PANEL, padx=20, pady=30)
         vacio.pack(fill="x")
         tk.Label(vacio, text="✨  No hay reportes en esta vista", bg="#FFFFFF",
                  fg="#0B2A4A", font=(FUENTE_TEXTO, 13, "bold")).pack()
@@ -3678,7 +3678,7 @@ def crear_tarjeta_reporte(parent, r):
     es_atendido = r['estado'] == 'Atendido'
     color_borde = "#28A745" if es_atendido else "#FFC107"
 
-    card = tk.Frame(parent, bg="white", padx=16, pady=12, highlightthickness=3, highlightbackground=color_borde)
+    card = tk.Frame(parent, bg=COLOR_PANEL, padx=16, pady=12, highlightthickness=3, highlightbackground=color_borde)
     card.pack(fill="x", pady=6, padx=2)
 
     # --- Fila 1: Avatar + Nombre + Fecha ---
@@ -3698,17 +3698,17 @@ def crear_tarjeta_reporte(parent, r):
              font=(FUENTE_TEXTO, 10, "bold"), padx=10, pady=4).pack(side="right")
     # Badge de estado
     txt_estado = "✅ ATENDIDO" if es_atendido else "🟡 PENDIENTE"
-    tk.Label(fila1, text=txt_estado, bg="white", fg="#0B2A4A",
+    tk.Label(fila1, text=txt_estado, bg=COLOR_PANEL, fg=COLOR_TEXTO,
              font=(FUENTE_TEXTO, 9, "bold")).pack(side="right", padx=(0, 10))
 
     # --- Descripción ---
-    tk.Label(card, text=r['descripcion'], bg="white", fg="#2B2B2B",
+    tk.Label(card, text=r['descripcion'], bg=COLOR_PANEL, fg=COLOR_TEXTO,
              font=(FUENTE_TEXTO, 11), wraplength=700, justify="left").pack(anchor="w", pady=(10, 2))
 
     # --- Seguimiento ---
     seg = r['seguimiento'].strip() if r['seguimiento'] else ""
     texto_seg = f"📝 Seguimiento: {seg.splitlines()[-1] if seg else 'Sin notas todavía.'}"
-    tk.Label(card, text=texto_seg, bg="white", fg="#6B7A8F",
+    tk.Label(card, text=texto_seg, bg=COLOR_PANEL, fg=COLOR_SUAVE,
              font=(FUENTE_TEXTO, 9, "italic"), wraplength=700, justify="left").pack(anchor="w", pady=(2, 10))
 
     # --- BOTONES EN LA MISMA TARJETA ---
@@ -3725,7 +3725,7 @@ def crear_tarjeta_reporte(parent, r):
     if not es_atendido:
         btn("✅  Atendido  •  Archivar", "#28A745", lambda: archivar_reporte_por_id(id_reporte))
     else:
-        tk.Label(fila_btn, text="📄 Ya archivado en .txt", bg="white", fg="#28A745",
+        tk.Label(fila_btn, text="📄 Ya archivado en .txt", bg=COLOR_PANEL, fg="#28A745",
                  font=(FUENTE_TEXTO, 10, "bold")).pack(side="left", padx=(0, 8))
 
     btn("📝  Seguimiento", "#0B7AEA", lambda: abrir_seguimiento_por_id(id_reporte))
@@ -3846,7 +3846,7 @@ def vista_exportar_reporte_director():
     parent = area_contenido
     tk.Label(parent, text="Exportar reporte del grupo", bg=COLOR_FONDO,
              fg="white", font=(FUENTE_TITULO, 22, "bold")).pack(anchor="w", pady=(0, 10))
-    top = tk.Frame(parent, bg="#FFFFFF", padx=16, pady=12)
+    top = tk.Frame(parent, bg=COLOR_PANEL, padx=16, pady=12)
     top.pack(fill="x", pady=(0, 12))
     tk.Label(top, text="Elige un grupo y exporta su reporte en Bloc de notas o PDF.",
              bg="#FFFFFF", fg="#6B7A8F", font=(FUENTE_TEXTO, 9)).pack(anchor="w")
@@ -3857,7 +3857,7 @@ def vista_exportar_reporte_director():
         return
     grupo_var = tk.StringVar(value=filas_grupos[0]["Nombre"])
     grupo_ids = {f["Nombre"]: f["Id_grupo"] for f in filas_grupos}
-    tk.Label(top, text="Grupo:", bg="#FFFFFF", fg="#0B2A4A",
+    tk.Label(top, text="Grupo:", bg="#FFFFFF", fg=COLOR_TEXTO,
              font=(FUENTE_TEXTO, 10, "bold")).pack(anchor="w", pady=(12, 4))
     ttk.Combobox(top, textvariable=grupo_var, values=[f["Nombre"] for f in filas_grupos],
                  state="readonly", font=(FUENTE_TEXTO, 10), width=30).pack(anchor="w")
@@ -3972,7 +3972,7 @@ def mostrar_preview_importacion(ruta, lineas, titulo, on_confirmar):
                  bg="white", fg="#0B7AEA", font=(FUENTE_TEXTO, 10)).pack(anchor="w", padx=20, pady=(0, 8))
     else:
         tk.Label(ventana_prev, text="Contenido del Bloc de notas que vas a importar:",
-                 bg="white", fg="#6B7A8F", font=(FUENTE_TEXTO, 10)).pack(anchor="w", padx=20, pady=(0, 8))
+                 bg="white", fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 10)).pack(anchor="w", padx=20, pady=(0, 8))
 
     txt = tk.Text(ventana_prev, font=("Consolas", 11), bg="#F2F4F7", relief="flat", wrap="word")
     txt.pack(fill="both", expand=True, padx=20, pady=5)
@@ -4283,13 +4283,13 @@ def vista_importar_exportar_archivos():
     canvas.bind_all("<MouseWheel>", _on_mousewheel)
 
     def tarjeta(titulo, descripcion, archivo_perm, boton_texto, color, comando):
-        card = tk.Frame(contenedor, bg="white", padx=18, pady=14, highlightthickness=1, highlightbackground="#D5DFEA")
+        card = tk.Frame(contenedor, bg=COLOR_PANEL, padx=18, pady=14, highlightthickness=1, highlightbackground="#D5DFEA")
         card.pack(fill="x", pady=6)
-        tk.Label(card, text=titulo, bg="white", fg=COLOR_AZUL,
+        tk.Label(card, text=titulo, bg=COLOR_PANEL, fg=COLOR_AZUL,
                  font=(FUENTE_TITULO, 16, "bold")).pack(anchor="w")
-        tk.Label(card, text=descripcion, bg="white", fg=COLOR_TEXTO,
+        tk.Label(card, text=descripcion, bg=COLOR_PANEL, fg=COLOR_TEXTO,
                  font=(FUENTE_TEXTO, 10), wraplength=750, justify="left").pack(anchor="w", pady=(4, 6))
-        tk.Label(card, text=f"Archivos permitidos: {archivo_perm}", bg="white", fg="#0B7AEA",
+        tk.Label(card, text=f"Archivos permitidos: {archivo_perm}", bg=COLOR_PANEL, fg="#0B7AEA",
                  font=(FUENTE_TEXTO, 10, "bold")).pack(anchor="w", pady=(0, 10))
         tk.Button(card, text=boton_texto, bg=color, fg="white",
                   font=(FUENTE_TEXTO, 11, "bold"), relief="flat", padx=16, pady=8,
@@ -6705,7 +6705,7 @@ def mostrar_login():
         tarjeta, bg=COLOR_CAMPO, bd=1, relief="solid",
         highlightthickness=1, highlightbackground=COLOR_BORDE
     )
-    fila_clave.pack(fill="x", pady=(5, 12), ipady=2)
+    fila_clave.pack(fill="x", pady=(5, 0), ipady=2)
     entrada_clave = tk.Entry(
         fila_clave, font=(FUENTE_TEXTO, 11), relief="flat", bd=0,
         show="*", bg=COLOR_CAMPO, fg=COLOR_TEXTO,
@@ -6714,18 +6714,51 @@ def mostrar_login():
     entrada_clave.pack(side="left", fill="x", expand=True, padx=(9, 3), ipady=7)
     ver = tk.BooleanVar(value=False)
 
+    # Label fijo abajo: siempre ocupa el mismo espacio para que
+    # la interfaz NO se mueva cuando aparece / desaparece el aviso.
+    aviso_mayus = tk.Label(tarjeta, text="", bg=COLOR_PANEL, fg="#D69E00",
+                           font=(FUENTE_TEXTO, 8, "bold"), height=1, anchor="w")
+    aviso_mayus.pack(fill="x", pady=(3, 8))
+
+    def mayus_activado():
+        # Detecta Bloq Mayús en Windows
+        try:
+            import ctypes
+            return ctypes.windll.user32.GetKeyState(0x14) & 1 == 1
+        except Exception:
+            return False
+
+    def actualizar_aviso_mayus(_evento=None):
+        # Solo se muestra si la contraseña está oculta (asteriscos).
+        # Si le das al ojito, se oculta aunque Bloq Mayús siga activo.
+        if not ver.get() and mayus_activado():
+            aviso_mayus.config(text="⇪ Bloq Mayús activado")
+        else:
+            aviso_mayus.config(text="")
+
     def alternar_visibilidad_login():
         ver.set(not ver.get())
         entrada_clave.configure(show="" if ver.get() else "*")
-        boton_ver.configure(text="Ocultar" if ver.get() else "Mostrar")
+        # Ojito dentro del mismo campo, mismo tamaño siempre.
+        # 👁 = contraseña oculta, 🙈 = contraseña visible
+        boton_ojo.config(text="🙈" if ver.get() else "👁")
+        actualizar_aviso_mayus()
+        entrada_clave.focus_set()
 
-    boton_ver = tk.Button(
-        fila_clave, text="Mostrar", command=alternar_visibilidad_login,
-        bg=COLOR_CAMPO, fg=COLOR_AZUL, activebackground=COLOR_BANNER,
-        activeforeground=COLOR_TEXTO, relief="flat", bd=0,
-        cursor="hand2", font=(FUENTE_TEXTO, 8, "bold")
+    # Ojito DENTRO del campo, no es un botón aparte.
+    # width fijo para que no cambie el ancho al hacer click.
+    boton_ojo = tk.Button(
+        fila_clave, text="👁", command=alternar_visibilidad_login,
+        bg=COLOR_CAMPO, fg=COLOR_AZUL, activebackground=COLOR_CAMPO,
+        activeforeground=COLOR_AZUL, relief="flat", bd=0,
+        cursor="hand2", font=(FUENTE_TEXTO, 12), width=2
     )
-    boton_ver.pack(side="right", padx=(2, 8), pady=2)
+    boton_ojo.pack(side="right", padx=(2, 6), pady=2)
+
+    entrada_clave.bind("<KeyPress>", actualizar_aviso_mayus, add="+")
+    entrada_clave.bind("<KeyRelease>", actualizar_aviso_mayus, add="+")
+    entrada_clave.bind("<FocusIn>", actualizar_aviso_mayus, add="+")
+    entrada_clave.bind("<FocusOut>", lambda _e: aviso_mayus.config(text=""), add="+")
 
     aviso_login = tk.Label(tarjeta, text="", bg=COLOR_PANEL, fg=COLOR_ROJO,
                            font=(FUENTE_TEXTO, 9, "bold"))
