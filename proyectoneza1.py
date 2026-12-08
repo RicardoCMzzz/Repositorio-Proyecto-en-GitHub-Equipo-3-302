@@ -3406,18 +3406,19 @@ def vista_inicio_director():
         tarjetas.grid_columnconfigure(columna, weight=1, uniform="tarjeta_director")
 
     elementos = (
-        ("Alumnos activos", datos["alumnos"], "Estudiantes registrados", "#3987D6", lambda: navegar_director("Alumnos")),
-        ("Docentes registrados", f"{datos['docentes']} / 6", "Cuentas docentes activas", "#27A88A", lambda: navegar_director("Docentes")),
-        ("Grupos escolares", datos["grupos"], "Grupos en el plantel", "#8B78D8", lambda: navegar_director("Docentes")),
-        ("Presentes hoy", datos["presentes"], "Registros de asistencia", "#249B62", lambda: navegar_director("Alumnos")),
-        ("Retardos hoy", datos["retardos"], "Alumnos con retardo", "#D18A18", lambda: navegar_director("Alumnos")),
-        ("Faltas hoy", datos["faltas"], "Alumnos con falta", "#D64D58", lambda: navegar_director("Alumnos")),
-        ("Incidencias pendientes", datos["incidencias"], "Requieren seguimiento", "#D07835", lambda: navegar_director("Reportes")),
-        ("Eventos próximos", datos["eventos"], "Próximos 7 días", "#3987D6", lambda: navegar_director("Calendario")),
-        ("Notificaciones", datos["notificaciones"], "Avisos sin leer", "#8B78D8", lambda: navegar_director("Notificaciones")),
+        ("Alumnos activos", datos["alumnos"], "Estudiantes registrados", "#3987D6", "alumnos"),
+        ("Docentes registrados", f"{datos['docentes']} / 6", "Cuentas docentes activas", "#27A88A", "docentes"),
+        ("Grupos escolares", datos["grupos"], "Grupos en el plantel", "#8B78D8", "grupos"),
+        ("Presentes hoy", datos["presentes"], "Registros de asistencia", "#249B62", "presentes"),
+        ("Retardos hoy", datos["retardos"], "Alumnos con retardo", "#D18A18", "retardos"),
+        ("Faltas hoy", datos["faltas"], "Alumnos con falta", "#D64D58", "faltas"),
+        ("Incidencias pendientes", datos["incidencias"], "Requieren seguimiento", "#D07835", "incidencias"),
+        ("Eventos próximos", datos["eventos"], "Próximos 7 días", "#3987D6", "eventos"),
+        ("Notificaciones", datos["notificaciones"], "Avisos sin leer", "#8B78D8", "notificaciones"),
     )
 
-    for indice, (titulo, valor, descripcion, acento, accion) in enumerate(elementos):
+    for indice, (titulo, valor, descripcion, acento, destino) in enumerate(elementos):
+        accion = lambda tipo=destino: navegar_director(f"DetalleInicio:{tipo}")
         tarjeta = tk.Frame(tarjetas, bg=COLOR_TARJETA_INICIO, padx=16, pady=12,
                            highlightbackground=COLOR_TARJETA_INICIO_BORDE, highlightthickness=1,
                            cursor="hand2")
@@ -3459,6 +3460,163 @@ def vista_inicio_director():
     etiqueta_notificaciones_dashboard = None
     actualizar_boton_notificaciones()
 
+def vista_detalle_inicio_director(tipo):
+    """Muestra únicamente los registros del indicador seleccionado en Inicio."""
+    global FILTRO_REPORTES
+    parent = area_contenido
+    nombres = {
+        "alumnos": "Alumnos activos",
+        "docentes": "Docentes registrados",
+        "grupos": "Grupos escolares",
+        "presentes": "Presentes hoy",
+        "retardos": "Retardos hoy",
+        "faltas": "Faltas hoy",
+        "incidencias": "Incidencias pendientes",
+        "eventos": "Eventos próximos",
+        "notificaciones": "Notificaciones nuevas",
+    }
+    nombre = nombres.get(tipo, "Detalle del indicador")
+    crear_boton(parent, "← Volver a Inicio", lambda: navegar_director("Inicio"), COLOR_AZUL_OSCURO).pack(anchor="w", pady=(0, 8))
+
+    if tipo == "incidencias":
+        # Inicia siempre en Pendiente, aunque antes se hubiera elegido otro filtro.
+        FILTRO_REPORTES = "Pendiente"
+        vista_reportes_director()
+        return
+
+    columnas = ()
+    anchos = ()
+    filas = []
+
+    if tipo == "alumnos":
+        columnas = ("No. lista", "Nombre completo", "Grupo", "Madre / padre / tutor", "Teléfono", "Asistencia hoy")
+        anchos = (75, 220, 75, 200, 125, 135)
+        filas = ejecutar_sql(
+            "SELECT a.numero_lista, CONCAT_WS(' ', a.nombre, a.apellido) AS alumno, "
+            "g.nombre AS grupo, COALESCE(a.nombre_tutor,'—') AS tutor, "
+            "COALESCE(a.telefono_tutor,'—') AS telefono, "
+            "COALESCE((SELECT s.estado FROM asistencias s WHERE s.id_alumno=a.id_alumno "
+            "AND s.fecha=%s ORDER BY s.id_asistencia DESC LIMIT 1),'Sin registrar') AS asistencia "
+            "FROM alumnos a INNER JOIN grupos g ON g.id_grupo=a.id_grupo "
+            "WHERE a.estado='Activo' ORDER BY g.nombre, a.numero_lista, a.apellido, a.nombre",
+            (date.today(),), True
+        ) or []
+        valores = lambda f: (f.get("numero_lista") or "—", f.get("alumno") or "", f.get("grupo") or "",
+                             f.get("tutor") or "—", f.get("telefono") or "—",
+                             texto_asistencia_visual(f.get("asistencia")))
+
+    elif tipo == "docentes":
+        columnas = ("Grupo", "Docente", "Usuario", "Estado", "Alumnos activos")
+        anchos = (85, 230, 160, 100, 120)
+        filas = ejecutar_sql(
+            "SELECT COALESCE(g.nombre,'Sin grupo') AS grupo, "
+            "CONCAT_WS(' ',d.nombre,d.apellido) AS docente, u.usuario, u.estado, "
+            "(SELECT COUNT(*) FROM alumnos a WHERE a.id_grupo=d.id_grupo AND a.estado='Activo') AS alumnos "
+            "FROM docentes d INNER JOIN usuarios u ON u.id_usuario=d.id_usuario "
+            "LEFT JOIN grupos g ON g.id_grupo=d.id_grupo "
+            "WHERE u.rol='Profesor' AND u.estado='Activo' ORDER BY g.nombre, d.nombre, d.apellido",
+            obtener=True
+        ) or []
+        valores = lambda f: (f.get("grupo") or "Sin grupo", f.get("docente") or "—",
+                             f.get("usuario") or "—", f.get("estado") or "—", f.get("alumnos") or 0)
+
+    elif tipo == "grupos":
+        columnas = ("Grupo", "Alumnos activos", "Docente asignado")
+        anchos = (100, 140, 250)
+        filas = ejecutar_sql(
+            "SELECT g.id_grupo, g.nombre AS grupo, "
+            "COUNT(DISTINCT a.id_alumno) AS alumnos, "
+            "COALESCE((SELECT CONCAT_WS(' ',d.nombre,d.apellido) FROM docentes d "
+            "INNER JOIN usuarios u ON u.id_usuario=d.id_usuario "
+            "WHERE d.id_grupo=g.id_grupo AND u.estado='Activo' ORDER BY d.id_docente DESC LIMIT 1),"
+            "'Sin asignar') AS docente "
+            "FROM grupos g LEFT JOIN alumnos a ON a.id_grupo=g.id_grupo AND a.estado='Activo' "
+            "GROUP BY g.id_grupo,g.nombre ORDER BY g.nombre",
+            obtener=True
+        ) or []
+        valores = lambda f: (f.get("grupo") or "", f.get("alumnos") or 0, f.get("docente") or "Sin asignar")
+
+    elif tipo in ("presentes", "retardos", "faltas"):
+        estado_sql = {"presentes": "presente", "retardos": "retardo", "faltas": "falta"}[tipo]
+        columnas = ("No. lista", "Alumno", "Grupo", "Estado", "Docente")
+        anchos = (75, 240, 80, 110, 220)
+        filas = ejecutar_sql(
+            "SELECT a.numero_lista, CONCAT_WS(' ',a.nombre,a.apellido) AS alumno, "
+            "g.nombre AS grupo, s.estado, "
+            "COALESCE((SELECT CONCAT_WS(' ',d.nombre,d.apellido) FROM docentes d "
+            "INNER JOIN usuarios u ON u.id_usuario=d.id_usuario "
+            "WHERE d.id_grupo=a.id_grupo AND u.estado='Activo' ORDER BY d.id_docente DESC LIMIT 1),"
+            "'Sin asignar') AS docente "
+            "FROM asistencias s INNER JOIN alumnos a ON a.id_alumno=s.id_alumno "
+            "INNER JOIN grupos g ON g.id_grupo=a.id_grupo "
+            "WHERE a.estado='Activo' AND s.fecha=%s "
+            "AND s.id_asistencia=(SELECT MAX(s2.id_asistencia) FROM asistencias s2 "
+            "WHERE s2.id_alumno=a.id_alumno AND s2.fecha=%s) "
+            "AND LOWER(TRIM(s.estado))=%s "
+            "ORDER BY g.nombre,a.numero_lista,a.apellido,a.nombre",
+            (date.today(), date.today(), estado_sql), True
+        ) or []
+        valores = lambda f: (f.get("numero_lista") or "—", f.get("alumno") or "",
+                             f.get("grupo") or "", normalizar_estado_asistencia(f.get("estado")),
+                             f.get("docente") or "Sin asignar")
+
+    elif tipo == "eventos":
+        columnas = ("Fecha", "Evento", "Descripción", "Registrado por")
+        anchos = (110, 220, 360, 160)
+        filas = ejecutar_sql(
+            "SELECT fecha,titulo,descripcion,creado_por FROM eventos_calendario "
+            "WHERE fecha BETWEEN %s AND %s ORDER BY fecha,titulo",
+            (date.today(), date.today() + timedelta(days=7)), True
+        ) or []
+        valores = lambda f: (
+            f.get("fecha").strftime("%d/%m/%Y") if f.get("fecha") else "—",
+            f.get("titulo") or "Evento escolar", f.get("descripcion") or "—", f.get("creado_por") or "—"
+        )
+
+    elif tipo == "notificaciones":
+        columnas = ("Fecha", "Nivel", "Grupo", "Alumno", "Notificación")
+        anchos = (135, 85, 75, 220, 300)
+        filas = ejecutar_sql(
+            "SELECT n.fecha_creacion,n.nivel,COALESCE(g.nombre,'—') AS grupo, "
+            "CASE WHEN a.id_alumno IS NULL THEN '—' "
+            "ELSE CONCAT(a.numero_lista,'. ',a.nombre,' ',COALESCE(a.apellido,'')) END AS alumno, "
+            "n.titulo,n.mensaje FROM notificaciones n "
+            "LEFT JOIN grupos g ON g.id_grupo=n.id_grupo "
+            "LEFT JOIN alumnos a ON a.id_alumno=n.id_alumno "
+            "WHERE n.leida=0 ORDER BY n.fecha_creacion DESC",
+            obtener=True
+        ) or []
+        valores = lambda f: (
+            f.get("fecha_creacion").strftime("%d/%m/%Y %H:%M") if f.get("fecha_creacion") else "—",
+            f.get("nivel") or "Normal", f.get("grupo") or "—", f.get("alumno") or "—", f.get("titulo") or ""
+        )
+    else:
+        valores = lambda f: tuple(f.values())
+
+    if not filas:
+        tk.Label(parent, text=f"No hay registros para «{nombre}» en este momento.",
+                 bg=COLOR_FONDO, fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 11)).pack(anchor="w", pady=12)
+        return
+
+    tabla = crear_tabla(parent, columnas, anchos, min(14, max(6, len(filas))))
+    for indice, fila in enumerate(filas):
+        tabla.insert("", "end", values=valores(fila), tags=("par" if indice % 2 == 0 else "impar",))
+
+    if tipo == "notificaciones":
+        detalle = tk.Label(parent, text="Selecciona una notificación para consultar su mensaje.",
+                           bg=COLOR_PANEL, fg=COLOR_TEXTO, anchor="w", justify="left",
+                           wraplength=900, padx=12, pady=9)
+        detalle.pack(fill="x", pady=(4, 0))
+        def mostrar_mensaje(_evento=None):
+            seleccion = tabla.selection()
+            if not seleccion:
+                return
+            indice = tabla.index(seleccion[0])
+            if 0 <= indice < len(filas):
+                detalle.config(text=f"{filas[indice].get('titulo','Notificación')}\n{filas[indice].get('mensaje','')}")
+        tabla.bind("<<TreeviewSelect>>", mostrar_mensaje)
+
+
 def vista_grupos_docentes():
     vista_lista_docentes()
 
@@ -3468,9 +3626,6 @@ def vista_reportes_director():
     parent = area_contenido
 
     # ===== ENCABEZADO =====
-    tk.Label(parent, text="Reportes e incidencias escolares", bg=COLOR_FONDO,
-             fg="white", font=(FUENTE_TITULO, 22, "bold")).pack(anchor="w", pady=(0, 10))
-
     # ===== TARJETA SUPERIOR: CARPETA + ESTADÍSTICAS =====
     top = tk.Frame(parent, bg="#FFFFFF", padx=16, pady=12)
     top.pack(fill="x", pady=(0, 12))
@@ -4425,8 +4580,6 @@ def vista_historial_asistencias():
     """Consulta mensual por alumno. Director: todos los grupos; docente: solo su grupo."""
     parent = crear_area_con_desplazamiento(area_contenido)
     es_docente = str(rol_actual or "").lower() == "profesor"
-    tk.Label(parent, text="Historial mensual de asistencias", bg=COLOR_FONDO,
-             fg=COLOR_TEXTO, font=(FUENTE_TITULO, 20, "bold")).pack(anchor="w", pady=(0, 4))
     tk.Label(parent, text="Consulta presentes, retardos, faltas y faltas justificadas por mes.",
              bg=COLOR_FONDO, fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 9)).pack(anchor="w", pady=(0, 10))
 
@@ -4557,8 +4710,6 @@ def vista_buscar_alumnos():
     global tabla_alumnos_actual
     parent = area_contenido
     es_docente = str(rol_actual or "").lower() == "profesor"
-    tk.Label(parent, text="Buscador de alumnos", bg=COLOR_FONDO, fg=COLOR_TEXTO,
-             font=(FUENTE_TITULO, 20, "bold")).pack(anchor="w", pady=(0, 4))
     tk.Label(parent, text="Busca por nombre, apellidos, número de lista, tutor o teléfono.",
              bg=COLOR_FONDO, fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 9)).pack(anchor="w", pady=(0, 10))
     filtros = tk.Frame(parent, bg=COLOR_PANEL, padx=12, pady=10,
@@ -4627,9 +4778,6 @@ def vista_seguimiento_pendientes():
     """Panel de pendientes: asistencia del día, justificantes por revisar e incidencias abiertas."""
     parent = crear_area_con_desplazamiento(area_contenido)
     es_docente = str(rol_actual or "").lower() == "profesor"
-    titulo = "Seguimiento de mi grupo" if es_docente else "Seguimiento de pendientes escolares"
-    tk.Label(parent, text=titulo, bg=COLOR_FONDO, fg=COLOR_TEXTO,
-             font=(FUENTE_TITULO, 20, "bold")).pack(anchor="w", pady=(0, 5))
     tk.Label(parent, text="Revisa qué requiere atención hoy y qué trámites siguen abiertos.",
              bg=COLOR_FONDO, fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 9)).pack(anchor="w", pady=(0, 10))
 
@@ -4753,9 +4901,22 @@ def mostrar_director(vista="Inicio"):
         "Historial mensual": "Historial mensual de asistencias",
         "Seguimiento": "Seguimiento de pendientes"
     }
-    construir_panel("DIRECTIVO", titulos.get(vista, "Panel de control"), opciones)
+    titulo_panel = titulos.get(vista, "Panel de control")
+    if vista.startswith("DetalleInicio:"):
+        tipo_detalle = vista.split(":", 1)[1]
+        nombres_detalle = {
+            "alumnos": "Alumnos activos", "docentes": "Docentes registrados",
+            "grupos": "Grupos escolares", "presentes": "Presentes hoy",
+            "retardos": "Retardos hoy", "faltas": "Faltas hoy",
+            "incidencias": "Incidencias pendientes", "eventos": "Eventos próximos",
+            "notificaciones": "Notificaciones nuevas"
+        }
+        titulo_panel = f"Inicio · {nombres_detalle.get(tipo_detalle, 'Detalle')}"
+    construir_panel("DIRECTIVO", titulo_panel, opciones)
     if vista == "Inicio":
         vista_inicio_director()
+    elif vista.startswith("DetalleInicio:"):
+        vista_detalle_inicio_director(vista.split(":", 1)[1])
     elif vista == "Alumnos":
         vista_tabla_alumnos(area_contenido, True)
     elif vista == "Buscar alumnos":
@@ -4817,9 +4978,20 @@ def mostrar_profesor(vista="Inicio"):
         "Historial mensual": f"Historial mensual · {grupo_docente_nombre}",
         "Seguimiento": "Seguimiento de mi grupo"
     }
-    construir_panel("DOCENTE", titulos.get(vista, "Panel docente"), opciones)
+    titulo_panel = titulos.get(vista, "Panel docente")
+    if vista.startswith("DetalleMiGrupo:"):
+        tipo_detalle = vista.split(":", 1)[1]
+        nombres_detalle = {
+            "alumnos": "Alumnos de mi grupo", "presentes": "Presentes de hoy",
+            "retardos": "Retardos de hoy", "faltas": "Faltas de hoy",
+            "sin_registro": "Alumnos sin asistencia registrada"
+        }
+        titulo_panel = f"Mi grupo · {nombres_detalle.get(tipo_detalle, 'Detalle')}"
+    construir_panel("DOCENTE", titulo_panel, opciones)
     if vista == "Inicio":
         vista_inicio_inteligente_docente()
+    elif vista.startswith("DetalleMiGrupo:"):
+        vista_detalle_grupo_docente(vista.split(":", 1)[1])
     elif vista == "Asistencias":
         vista_tabla_alumnos(area_contenido, False)
     elif vista == "Buscar alumnos":
@@ -4837,6 +5009,49 @@ def mostrar_profesor(vista="Inicio"):
     else:
         vista_tabla_alumnos(area_contenido, False)
     aplicar_tema_widgets(ventana)
+
+def vista_detalle_grupo_docente(tipo):
+    """Muestra solo los alumnos que corresponden al indicador seleccionado de Mi grupo."""
+    parent = area_contenido
+    nombres = {
+        "alumnos": "Alumnos de mi grupo",
+        "presentes": "Presentes de hoy",
+        "retardos": "Retardos de hoy",
+        "faltas": "Faltas de hoy",
+        "sin_registro": "Alumnos sin asistencia registrada"
+    }
+    nombre = nombres.get(tipo, "Alumnos de mi grupo")
+    crear_boton(parent, "← Volver a Mi grupo", lambda: navegar_profesor("Inicio"), COLOR_AZUL_OSCURO).pack(anchor="w", pady=(0, 8))
+
+    alumnos = obtener_alumnos()
+    estados = obtener_mapa_asistencia_hoy(alumnos)
+    if tipo == "alumnos":
+        filtrados = alumnos
+    else:
+        estado_objetivo = {
+            "presentes": "Presente", "retardos": "Retardo",
+            "faltas": "Falta", "sin_registro": "Sin registrar"
+        }.get(tipo)
+        filtrados = [a for a in alumnos if estados.get(int(a["id_alumno"]), "Sin registrar") == estado_objetivo]
+
+    if not filtrados:
+        tk.Label(parent, text=f"No hay alumnos en la categoría «{nombre}».",
+                 bg=COLOR_FONDO, fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 11)).pack(anchor="w", pady=12)
+        return
+
+    tk.Label(parent, text=f"Grupo asignado: {grupo_docente_nombre or grupo_actual} · {len(filtrados)} alumno(s)",
+             bg=COLOR_FONDO, fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 9)).pack(anchor="w", pady=(0, 5))
+    tabla = crear_tabla(parent,
+        ("No. lista", "Nombre completo", "Grupo", "Madre / padre / tutor", "Teléfono", "Asistencia de hoy"),
+        (75, 230, 80, 210, 130, 150), min(15, max(6, len(filtrados))))
+    for indice, alumno in enumerate(filtrados):
+        estado = estados.get(int(alumno["id_alumno"]), "Sin registrar")
+        tabla.insert("", "end", iid=str(alumno["id_alumno"]), values=(
+            alumno.get("numero_lista") or "—", alumno.get("nombre") or "",
+            grupo_docente_nombre or grupo_actual, alumno.get("nombre_tutor") or "—",
+            alumno.get("telefono_tutor") or "—", texto_asistencia_visual(estado)
+        ), tags=("par" if indice % 2 == 0 else "impar", tag_estado_asistencia(estado)))
+
 
 def vista_inicio_inteligente_docente():
     """Panel docente con resumen de jornada y toda la lista dentro de un área desplazable."""
@@ -4886,24 +5101,29 @@ def vista_inicio_inteligente_docente():
     resumen = tk.Frame(contenido, bg=COLOR_FONDO)
     resumen.pack(fill="x", pady=(0, 12))
     datos = (
-        ("Alumnos de mi grupo", total, "Registrados", COLOR_AZUL),
-        ("Presentes", presentes, "Asistencia de hoy", COLOR_VERDE),
-        ("Retardos", retardos, "Asistencia de hoy", "#D18A18"),
-        ("Faltas", faltas, "Asistencia de hoy", COLOR_ROJO),
-        ("Sin registro", sin_registro, "Pendientes de pasar lista", COLOR_AZUL_OSCURO)
+        ("Alumnos de mi grupo", total, "Registrados", COLOR_AZUL, "alumnos"),
+        ("Presentes", presentes, "Asistencia de hoy", COLOR_VERDE, "presentes"),
+        ("Retardos", retardos, "Asistencia de hoy", "#D18A18", "retardos"),
+        ("Faltas", faltas, "Asistencia de hoy", COLOR_ROJO, "faltas"),
+        ("Sin registro", sin_registro, "Pendientes de pasar lista", COLOR_AZUL_OSCURO, "sin_registro")
     )
-    for columna, (titulo, valor, detalle, color) in enumerate(datos):
+    for columna, (titulo, valor, detalle, color, destino) in enumerate(datos):
         tarjeta = tk.Frame(resumen, bg=COLOR_TARJETA_INICIO, padx=13, pady=12,
-                           highlightbackground=COLOR_TARJETA_INICIO_BORDE, highlightthickness=1)
+                           highlightbackground=COLOR_TARJETA_INICIO_BORDE, highlightthickness=1,
+                           cursor="hand2")
         tarjeta.grid(row=columna // 3, column=columna % 3, sticky="nsew", padx=5, pady=4)
         resumen.grid_columnconfigure(columna % 3, weight=1, uniform="resumen_docente")
         tk.Label(tarjeta, text=titulo, bg=COLOR_TARJETA_INICIO,
                  fg=COLOR_TARJETA_INICIO_TITULO, font=(FUENTE_TEXTO, 9, "bold"),
-                 wraplength=135, justify="left").pack(anchor="w")
+                 wraplength=135, justify="left", cursor="hand2").pack(anchor="w")
         tk.Label(tarjeta, text=str(valor), bg=COLOR_TARJETA_INICIO,
-                 fg=color, font=(FUENTE_TITULO, 24, "bold")).pack(anchor="w", pady=(3, 0))
+                 fg=color, font=(FUENTE_TITULO, 24, "bold"), cursor="hand2").pack(anchor="w", pady=(3, 0))
         tk.Label(tarjeta, text=detalle, bg=COLOR_TARJETA_INICIO,
-                 fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 8)).pack(anchor="w")
+                 fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 8), cursor="hand2").pack(anchor="w")
+        accion = lambda _evento=None, tipo=destino: navegar_profesor(f"DetalleMiGrupo:{tipo}")
+        tarjeta.bind("<Button-1>", accion)
+        for hijo in tarjeta.winfo_children():
+            hijo.bind("<Button-1>", accion)
 
     zona_rapida = tk.Frame(contenido, bg=COLOR_FONDO)
     zona_rapida.pack(fill="x", pady=(3, 8))
@@ -5322,9 +5542,6 @@ def vista_justificantes_tabla():
 def vista_justificantes_director():
     parent = area_contenido
 
-    tk.Label(parent, text="Justificantes de todos los grupos", bg=COLOR_FONDO,
-             fg=COLOR_TEXTO, font=(FUENTE_TITULO, 22, "bold")).pack(anchor="w", pady=(0, 10))
-
     top = tk.Frame(parent, bg=COLOR_PANEL, padx=16, pady=12,
                    highlightbackground=COLOR_BORDE, highlightthickness=1)
     top.pack(fill="x", pady=(0, 12))
@@ -5539,8 +5756,6 @@ def abrir_evidencia_justificante(ruta):
 def vista_incidencias_docente():
     """Registro e historial de incidencias limitado al grupo del docente."""
     parent = area_contenido
-    tk.Label(parent, text="Seguimiento de incidencias de mi grupo", bg=COLOR_FONDO,
-             fg=COLOR_TEXTO, font=(FUENTE_TEXTO, 13, "bold")).pack(anchor="w", pady=(0, 4))
     tk.Label(parent,
              text="Registra situaciones académicas, de convivencia o bienestar que requieran atención. Dirección podrá consultar el reporte y agregar seguimiento o marcarlo como atendido.",
              bg=COLOR_FONDO, fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 9),
@@ -7817,7 +8032,7 @@ def configurar_casillas_asistencia(tabla):
 
 
 def marcar_asistencia_desde_casilla(evento):
-    """Guarda la asistencia de hoy del alumno cuando se hace clic en una de sus casillas."""
+    """Guarda y refleja la asistencia inmediatamente en la fila seleccionada."""
     tabla = evento.widget
     if tabla.identify_region(evento.x, evento.y) != "cell":
         return
@@ -7825,23 +8040,55 @@ def marcar_asistencia_desde_casilla(evento):
     estado = COLUMNAS_CASILLAS_ASISTENCIA.get(tabla.identify_column(evento.x))
     if not iid or estado is None:
         return
+
     alumno = next((a for a in obtener_alumnos() if str(a.get("id_alumno")) == iid), None)
     if alumno is None:
-        return
+        return "break"
+
     # El docente solo puede registrar datos del grupo que tiene asignado.
     if grupo_docente_id is None or int(alumno.get("id_grupo") or -1) != int(grupo_docente_id):
         messagebox.showerror("Acceso restringido", "Solo puedes registrar asistencia de tu grupo asignado.")
-        return
-    if obtener_mapa_asistencia_hoy([alumno]).get(int(iid)) == estado:
-        return  # esa casilla ya está marcada
+        return "break"
+
+    estado_actual = obtener_mapa_asistencia_hoy([alumno]).get(int(iid), "Sin registrar")
+    if estado_actual == estado:
+        return "break"  # evita escrituras innecesarias si ya está marcado
+
     if not guardar_estado_asistencia_en_bd(alumno["id_alumno"], estado, date.today()):
-        return
+        return "break"
+
+    # Primero se actualiza el modelo local y la fila visible, sin reconstruir la pantalla.
     alumno.setdefault("asistencia", {})[str(date.today())] = estado
-    registrar_evento_asistencia(alumno, estado)
-    if cargar_datos():
-        refrescar_tabla_alumnos_sin_reconstruir()
-    else:
-        messagebox.showwarning("Asistencia", "Se guardó el registro, pero no se pudo actualizar la vista desde MySQL.")
+    valores = valores_asistencia_docente(alumno, grupo_docente_nombre or grupo_actual, estado)
+    etiquetas = ("par", tag_estado_asistencia(estado))
+    try:
+        # Actualiza los datos y las etiquetas de color sin dejar la fila
+        # seleccionada: la selección azul de Treeview ocultaba el color del estado.
+        tabla.item(iid, values=valores, tags=etiquetas)
+        seleccion_actual = tabla.selection()
+        if seleccion_actual:
+            tabla.selection_remove(*seleccion_actual)
+        tabla.focus(iid)
+        tabla.see(iid)
+        ventana.update_idletasks()
+    except tk.TclError:
+        pass
+
+    # Las notificaciones se procesan después de pintar la fila para que el cambio
+    # visual no dependa de las consultas complementarias al centro de avisos.
+    def procesar_notificaciones_asistencia():
+        try:
+            registrar_evento_asistencia(alumno, estado)
+        except Exception:
+            # El registro de asistencia ya quedó confirmado en MySQL.
+            # Un aviso secundario no debe revertir ni ocultar ese cambio.
+            pass
+
+    try:
+        ventana.after_idle(procesar_notificaciones_asistencia)
+    except tk.TclError:
+        pass
+    return "break"
 
 
 # Arranque: ejecutar solo esta versión de la interfaz.
