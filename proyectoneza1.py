@@ -3276,9 +3276,6 @@ def vista_tabla_alumnos(parent, mostrar_selector=True, solo_consulta=False):
 
     if es_docente and vista_docente == "Asistencias":
         crear_botonera_adaptable(parent, [
-            ("Presente", lambda: guardar_asistencia_seleccionada("Presente"), COLOR_VERDE),
-            ("Retardo", lambda: guardar_asistencia_seleccionada("Retardo"), "#946200"),
-            ("Falta", lambda: guardar_asistencia_seleccionada("Falta"), COLOR_ROJO),
             ("Justificante", abrir_formulario_justificante, COLOR_AZUL_OSCURO),
             ("Incidencia", abrir_formulario_incidencia, COLOR_AZUL),
             ("Agregar alumno", agregar_alumno, COLOR_VERDE),
@@ -3286,8 +3283,10 @@ def vista_tabla_alumnos(parent, mostrar_selector=True, solo_consulta=False):
             ("Importar Excel/CSV", importar_alumnos_csv, COLOR_AZUL_OSCURO),
             ("Plantilla para Excel", generar_plantilla_alumnos_csv, COLOR_AZUL),
         ], columnas=3)
-        columnas = ("No. lista", "Nombre", "Grupo", "Asistencia de hoy")
-        anchos = (90, 300, 100, 180)
+        tk.Label(parent, text="Marca la casilla de cada alumno: Presente, Retardo o Falta (se guarda al instante).",
+                 bg=COLOR_FONDO, fg=COLOR_SUAVE, font=(FUENTE_TEXTO, 9, "bold")).pack(anchor="w")
+        columnas = ("No. lista", "Nombre", "Grupo", "Presente", "Retardo", "Falta", "Estado de hoy")
+        anchos = (80, 270, 80, 90, 90, 90, 160)
     elif es_docente and vista_docente == "Inicio":
         columnas = ("No. lista", "Nombre completo", "Grupo", "Padre / tutor", "Teléfono", "Asistencia", "Docente")
         anchos = (80, 220, 80, 190, 135, 145, 190)
@@ -3319,6 +3318,8 @@ def vista_tabla_alumnos(parent, mostrar_selector=True, solo_consulta=False):
     altura_tabla = 8 if es_docente and vista_docente == "Inicio" else 15
     tabla = crear_tabla(parent, columnas, anchos, altura_tabla)
     tabla_alumnos_actual = tabla
+    if es_docente and vista_docente == "Asistencias":
+        configurar_casillas_asistencia(tabla)
     lista = obtener_alumnos()
     mapa_asistencia_hoy = obtener_mapa_asistencia_hoy(lista)
     docente_map = nombre_docente_por_grupo()
@@ -3330,7 +3331,7 @@ def vista_tabla_alumnos(parent, mostrar_selector=True, solo_consulta=False):
         tag_fila = "par" if i % 2 == 0 else "impar"
         tag_estado = tag_estado_asistencia(estado)
         if es_docente and vista_docente == "Asistencias":
-            valores = (alumno.get("numero_lista") or "—", alumno["nombre"], nombre_g, estado_visual)
+            valores = valores_asistencia_docente(alumno, nombre_g, estado)
         else:
             valores = (
                 alumno.get("numero_lista") or "—", alumno["nombre"], nombre_g,
@@ -6558,7 +6559,7 @@ def refrescar_tabla_alumnos_sin_reconstruir():
         tag_estado = tag_estado_asistencia(estado)
         etiquetas = (tag_fila, tag_estado)
         if vista_asistencia_docente:
-            valores = (alumno.get("numero_lista") or "—", alumno["nombre"], nombre_grupo, estado_visual)
+            valores = valores_asistencia_docente(alumno, nombre_grupo, estado)
         else:
             valores = (
                 alumno.get("numero_lista") or "—", alumno["nombre"], nombre_grupo,
@@ -7784,6 +7785,63 @@ def editar_docente_seleccionado(tabla):
     fila_botones.pack(pady=16)
     crear_boton(fila_botones, "Guardar cambios", guardar, COLOR_VERDE).pack(side="left", padx=5)
     crear_boton(fila_botones, "Cancelar", dialogo.destroy, COLOR_AZUL_OSCURO).pack(side="left", padx=5)
+
+
+# ---------------------------------------------------------------------
+# ASISTENCIA CON CASILLAS (pestaña Asistencias del docente)
+# Cada alumno tiene sus casillas Presente / Retardo / Falta dentro de la tabla.
+# ---------------------------------------------------------------------
+CASILLA_MARCADA = "☑"
+CASILLA_VACIA = "☐"
+COLUMNAS_CASILLAS_ASISTENCIA = {"#4": "Presente", "#5": "Retardo", "#6": "Falta"}
+
+
+def valores_asistencia_docente(alumno, nombre_grupo, estado):
+    """Fila de la tabla de asistencia: número, nombre, grupo, tres casillas y estado de hoy."""
+    estado = normalizar_estado_asistencia(estado)
+    return (
+        alumno.get("numero_lista") or "—", alumno["nombre"], nombre_grupo,
+        CASILLA_MARCADA if estado == "Presente" else CASILLA_VACIA,
+        CASILLA_MARCADA if estado == "Retardo" else CASILLA_VACIA,
+        CASILLA_MARCADA if estado == "Falta" else CASILLA_VACIA,
+        texto_asistencia_visual(estado)
+    )
+
+
+def configurar_casillas_asistencia(tabla):
+    """Centra las tres columnas y activa el clic sobre las casillas."""
+    for columna in ("Presente", "Retardo", "Falta"):
+        tabla.column(columna, anchor="center")
+        tabla.heading(columna, anchor="center")
+    tabla.bind("<Button-1>", marcar_asistencia_desde_casilla, add="+")
+
+
+def marcar_asistencia_desde_casilla(evento):
+    """Guarda la asistencia de hoy del alumno cuando se hace clic en una de sus casillas."""
+    tabla = evento.widget
+    if tabla.identify_region(evento.x, evento.y) != "cell":
+        return
+    iid = tabla.identify_row(evento.y)
+    estado = COLUMNAS_CASILLAS_ASISTENCIA.get(tabla.identify_column(evento.x))
+    if not iid or estado is None:
+        return
+    alumno = next((a for a in obtener_alumnos() if str(a.get("id_alumno")) == iid), None)
+    if alumno is None:
+        return
+    # El docente solo puede registrar datos del grupo que tiene asignado.
+    if grupo_docente_id is None or int(alumno.get("id_grupo") or -1) != int(grupo_docente_id):
+        messagebox.showerror("Acceso restringido", "Solo puedes registrar asistencia de tu grupo asignado.")
+        return
+    if obtener_mapa_asistencia_hoy([alumno]).get(int(iid)) == estado:
+        return  # esa casilla ya está marcada
+    if not guardar_estado_asistencia_en_bd(alumno["id_alumno"], estado, date.today()):
+        return
+    alumno.setdefault("asistencia", {})[str(date.today())] = estado
+    registrar_evento_asistencia(alumno, estado)
+    if cargar_datos():
+        refrescar_tabla_alumnos_sin_reconstruir()
+    else:
+        messagebox.showwarning("Asistencia", "Se guardó el registro, pero no se pudo actualizar la vista desde MySQL.")
 
 
 # Arranque: ejecutar solo esta versión de la interfaz.
