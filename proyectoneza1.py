@@ -1689,7 +1689,7 @@ def conectar_bd():
     """Conecta a CRUD y aplica las migraciones que requiere esta versión."""
     global conexion
     try:
-        conexion = mysql.connector.connect(**CONFIG_BD)
+        conexion = mysql.connector.connect(**CONFIG_BD, use_pure=True, connection_timeout=10)
         preparar_tabla_control()
         preparar_esquema_complementario()
         return True
